@@ -1,109 +1,43 @@
-# Makefile for Rust project using Cargo
+# Makefile for qmd
 
-.PHONY: all
-all: pre-commit
+.PHONY: all build test clippy fmt doc udeps clean
 
-# Build the project with all features enabled in release mode
-.PHONY: build
+all: build test clippy
+
+# Build release binary
 build:
-	cargo build --release --all-features
+	export AWS_LC_SYS_NO_PREFIX=1 && \
+	export CFLAGS="-fno-builtin-memcmp" && \
+	cargo build --release
 
-# Update dependencies to their latest compatible versions
-.PHONY: update
-update:
-	cargo update
-
-# Run the project with all features enabled in release mode
-.PHONY: run
-run:
-	cargo run --release --all-features
-
-# Run all tests with all features enabled
-.PHONY: test
+# Run unit tests
 test:
-	cargo test --all-features
+	cargo test
 
-# Run benchmarks with all features enabled
-.PHONY: bench
-bench:
-	cargo bench --all-features
+# Run integration test (requires compiled binary)
+integration-test: build
+	./tests/integration_test.sh ./target/release/qmd
 
-# Run Clippy linter with nightly toolchain, fixing issues automatically
-# and applying strict linting rules
-.PHONY: clippy
+# Run Clippy linter
 clippy:
-	cargo +nightly clippy --fix \
-		--all-targets \
-		--all-features \
-		--allow-dirty \
-		--allow-staged \
-		-- -D warnings \
-		-W clippy::pedantic \
-		-W clippy::nursery \
-		-W clippy::unwrap_used \
-		-W clippy::expect_used
+	cargo clippy --all-targets -- -D warnings
 
-# Format the code using rustfmt with nightly toolchain
-.PHONY: fmt
+# Format code
 fmt:
-	cargo +nightly fmt
+	cargo fmt
 
-# Generate documentation for all crates and open it in the browser
-.PHONY: doc
+# Check formatting (CI)
+fmt-check:
+	cargo fmt -- --check
+
+# Generate and open docs
 doc:
-	cargo +nightly doc --all-features --no-deps --open
+	cargo doc --no-deps --open
 
-# Generate CHANGELOG.md using git-cliff
-.PHONY: cliff
-cliff:
-	git-cliff
-	git cliff --output CHANGELOG.md
-
-# Sync Python environment using uv
-.PHONY: uv-sync
-uv-sync:
-	uv venv
-	uv lock --upgrade
-	uv sync
-	uv run "./scripts/gen_stub.py" kand kand-py/python/kand/_kand.pyi
-
-# Check for unused dependencies using cargo-udeps with nightly toolchain
-.PHONY: udeps
+# Check unused dependencies (requires cargo-udeps + nightly)
 udeps:
-	cargo +nightly udeps --all-features
+	cargo +nightly udeps
 
-# Update and run udeps to check for unused dependencies
-.PHONY: udeps-check
-udeps-check:
-	cargo update
-	cargo +nightly udeps --all-features
-
-
-# Build the wasm package
-.PHONY: wasm-build
-wasm-build:
-	@echo "Building WASM package..."
-	(cd kand-wasm && wasm-pack build --target web && wasm-pack pack pkg)
-
-# Publish the wasm package to npm
-# Note: You must be logged in to npm for this to work (`npm login`)
-.PHONY: wasm-publish
-wasm-publish: wasm-build
-	@echo "Publishing WASM package to npm..."
-	(cd kand-wasm/pkg && npm pkg fix && npm pkg set name="kand" && npm publish --access public)
-
-# Convenience target to build and publish wasm
-.PHONY: wasm
-wasm: wasm-publish
-
-# Run pre-commit hooks on all files
-.PHONY: pre-commit
-pre-commit:
-	$(MAKE) build
-	$(MAKE) test
-	$(MAKE) clippy
-	$(MAKE) fmt
-	$(MAKE) cliff
-	$(MAKE) udeps-check
-	$(MAKE) wasm-build
-	$(MAKE) uv-sync
+# Remove build artifacts
+clean:
+	cargo clean

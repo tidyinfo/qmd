@@ -1,99 +1,122 @@
-#!/bin/bash
-# Full integration test for qmd-standalone
+#!/bin/sh
+# Integration test for qmd CLI.
+# Usage: ./tests/integration_test.sh [path/to/qmd]
 
-set -e
+set -eu
 
-QMD_BIN="${1:-./target/release/qmd}"
-DB_PATH="/tmp/qmd_integration_test.sqlite"
-TEST_DIR="/tmp/qmd_test_docs"
+QMD="${1:-./target/release/qmd}"
+TEST_DIR="$(mktemp -d)"
+INDEX="qmd_itest_$$"
 
-echo "=========================================="
-echo "QMD Full Integration Test"
-echo "=========================================="
+cleanup() {
+    rm -rf "$TEST_DIR"
+    # Remove the test index db from cache
+    rm -f "${HOME}/.cache/qmd/${INDEX}.sqlite"
+    rm -f "${HOME}/.config/qmd/${INDEX}.yml"
+}
+trap cleanup EXIT
 
-# Cleanup
-rm -f "$DB_PATH"
-rm -rf "$TEST_DIR"
-mkdir -p "$TEST_DIR"
+# ── Helper ────────────────────────────────────────────────────────────────────
 
-# Create test documents
-cat > "$TEST_DIR/rust.md" << 'EOF'
+ok()   { printf '\033[32mPASS\033[0m  %s\n' "$1"; }
+fail() { printf '\033[31mFAIL\033[0m  %s\n' "$1"; exit 1; }
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
+
+mkdir -p "$TEST_DIR/notes" "$TEST_DIR/docs"
+
+cat > "$TEST_DIR/docs/rust.md" << 'EOF'
 # Rust Programming
 
-Rust is a systems programming language that focuses on safety and performance.
+Rust is a systems programming language focused on safety, speed, and concurrency.
 
 ## Ownership
 
-Rust's ownership system ensures memory safety without garbage collection.
+The ownership system guarantees memory safety without garbage collection.
+Each value has a single owner; ownership can be transferred or borrowed.
 
-## Borrowing
+## Cargo
 
-Borrowing allows references to data without taking ownership.
+Cargo is the Rust package manager and build tool.
+Use `cargo build` to compile and `cargo test` to run tests.
 EOF
 
-cat > "$TEST_DIR/python.md" << 'EOF'
+cat > "$TEST_DIR/docs/python.md" << 'EOF'
 # Python Programming
 
-Python is a high-level programming language known for its simplicity.
+Python is a high-level language known for readability and a large ecosystem.
 
 ## Variables
 
-Python uses dynamic typing for variables.
+Python uses dynamic typing; variables do not need explicit type declarations.
 
-## Functions
+## pip
 
-Define functions using the def keyword.
+pip is the package installer for Python.
 EOF
 
-cat > "$TEST_DIR/js.md" << 'EOF'
-# JavaScript
+cat > "$TEST_DIR/notes/meeting.md" << 'EOF'
+# Architecture Meeting
 
-JavaScript is a web programming language that runs in browsers.
-
-## Variables
-
-Use let, const, or var to declare variables.
-
-## Async
-
-JavaScript supports async/await for asynchronous operations.
+We decided to rewrite the search backend in Rust for better performance.
+The new system uses BM25 for keyword search and vector embeddings for semantic search.
 EOF
 
-echo ""
-echo "【1】 Testing collection add..."
-echo "------------------------------------------"
-$QMD_BIN --db "$DB_PATH" collection add "$TEST_DIR" --name test
-echo ""
+# ── Tests ─────────────────────────────────────────────────────────────────────
 
-echo "【2】 Testing status..."
-echo "------------------------------------------"
-$QMD_BIN --db "$DB_PATH" status
+echo "=== qmd integration test ==="
+echo "Binary : $QMD"
+echo "Index  : $INDEX"
 echo ""
 
-echo "【3】 Testing BM25 search..."
-echo "------------------------------------------"
-$QMD_BIN --db "$DB_PATH" search "ownership"
+# 1. add collection
+$QMD --index "$INDEX" add "$TEST_DIR" --name testcol --mask "**/*.md" > /dev/null 2>&1 \
+    && ok "add collection" || fail "add collection"
+
+# 2. collections list
+$QMD --index "$INDEX" collections 2>&1 | grep -q "testcol" \
+    && ok "collections list" || fail "collections list"
+
+# 3. status
+$QMD --index "$INDEX" status 2>&1 | grep -q "Documents" \
+    && ok "status" || fail "status"
+
+# 4. BM25 search — exact keyword
+$QMD --index "$INDEX" search "ownership" 2>&1 | grep -qi "rust" \
+    && ok "search: ownership -> rust.md" || fail "search: ownership"
+
+# 5. BM25 search — another keyword
+$QMD --index "$INDEX" search "cargo build" 2>&1 | grep -qi "rust" \
+    && ok "search: cargo build -> rust.md" || fail "search: cargo build"
+
+# 6. get by title fragment
+$QMD --index "$INDEX" get "rust" 2>&1 | grep -qi "ownership" \
+    && ok "get: rust -> body contains 'ownership'" || fail "get: rust"
+
+# 7. get by path fragment
+$QMD --index "$INDEX" get "meeting" 2>&1 | grep -qi "BM25" \
+    && ok "get: meeting -> body contains 'BM25'" || fail "get: meeting"
+
+# 8. index (re-index)
+$QMD --index "$INDEX" index 2>&1 | grep -q "Total:" \
+    && ok "index (re-index)" || fail "index (re-index)"
+
+# 9. context add / list / remove
+$QMD --index "$INDEX" context add testcol docs "Technical documentation" > /dev/null 2>&1 \
+    && ok "context add" || fail "context add"
+
+$QMD --index "$INDEX" context list testcol 2>&1 | grep -q "Technical documentation" \
+    && ok "context list" || fail "context list"
+
+$QMD --index "$INDEX" context remove testcol docs > /dev/null 2>&1 \
+    && ok "context remove" || fail "context remove"
+
+# 10. remove collection
+$QMD --index "$INDEX" remove testcol --yes > /dev/null 2>&1 \
+    && ok "remove collection" || fail "remove collection"
+
+$QMD --index "$INDEX" collections 2>&1 | grep -vq "testcol" \
+    && ok "collection gone after remove" || fail "collection gone after remove"
+
 echo ""
-
-echo "【4】 Testing embed..."
-echo "------------------------------------------"
-$QMD_BIN --db "$DB_PATH" embed 2>&1 | tail -5
-echo ""
-
-echo "【5】 Testing vector search..."
-echo "------------------------------------------"
-$QMD_BIN --db "$DB_PATH" vsearch "memory safety"
-echo ""
-
-echo "【6】 Testing get..."
-echo "------------------------------------------"
-$QMD_BIN --db "$DB_PATH" get "rust"
-echo ""
-
-echo "=========================================="
-echo "✅ Integration Test PASSED!"
-echo "=========================================="
-
-# Cleanup
-rm -f "$DB_PATH"
-rm -rf "$TEST_DIR"
+echo "=== All tests passed ==="

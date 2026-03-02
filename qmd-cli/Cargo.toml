@@ -8,18 +8,16 @@ name = "qmd"
 path = "src/main.rs"
 
 [dependencies]
+qmd.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-rusqlite.workspace = true
-sqlite-vec.workspace = true
-sha2.workspace = true
-dirs.workspace = true
-llama-cpp-2.workspace = true
+colored.workspace = true
 humantime.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 indicatif = "0.17"
+dirs.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

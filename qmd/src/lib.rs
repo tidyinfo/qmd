@@ -36,7 +36,7 @@ pub mod embed;
 pub mod error;
 pub mod formatter;
 pub mod generate;
-pub mod hybrid;
+pub mod ingest;
 pub mod model;
 pub mod models;
 pub mod path;
@@ -54,9 +54,7 @@ pub use collections::ConfigManager;
 pub use document::{Document, SearchResult, SearchSource};
 pub use error::{Error, Result};
 pub use formatter::Format;
-pub use hybrid::{
-    HybridSearchEngine, SearchResult as HybridSearchResult, SearchSource as HybridSearchSource,
-};
+pub use generate::QueryExpander;
 pub use models::ModelManager;
 pub use models::{InferenceEngine, LlmDriver, RemoteDriver};
 pub use search::{Query, QueryType};

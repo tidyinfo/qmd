@@ -1287,7 +1287,7 @@ impl Store {
         &self,
         query: &str,
         fts_scores: &[f64],
-        generator: Option<&crate::generate::GenerationEngine>,
+        generator: Option<&dyn crate::generate::QueryExpander>,
     ) -> Vec<search::Query> {
         if search::has_strong_signal(fts_scores) || generator.is_none() {
             return search::Query::expand_simple(query);
@@ -1395,7 +1395,7 @@ impl Store {
         limit: usize,
         collection: Option<&str>,
         embed: &mut crate::embed::EmbeddingEngine,
-        generator: Option<&crate::generate::GenerationEngine>,
+        generator: Option<&dyn crate::generate::QueryExpander>,
         reranker: Option<&crate::rerank::RerankEngine>,
     ) -> Result<Vec<SearchResult>> {
         let fetch_limit = limit * 3;

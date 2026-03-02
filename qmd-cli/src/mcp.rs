@@ -84,8 +84,8 @@ pub fn tools_list() -> McpResponse {
             }),
         },
         ToolDefinition {
-            name: "qmd_get".to_string(),
-            description: "Get full document content by ID or path".to_string(),
+            name: "qmd_get_file".to_string(),
+            description: "Get full document content by document ID or path".to_string(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {

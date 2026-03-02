@@ -13,6 +13,24 @@ use crate::error::{Error, Result};
 use crate::model;
 use crate::search::{Query, QueryType};
 
+// ─── QueryExpander trait ─────────────────────────────────────────────────────
+
+/// Trait for objects that can expand a raw search query into typed sub-queries.
+///
+/// Implementations include:
+/// - [`GenerationEngine`]: local llama.cpp inference.
+/// - `RemoteExpander` (in `models::engine`): OpenAI-compatible HTTP API.
+pub trait QueryExpander: Send + Sync {
+    /// Expand `query` into multiple search variations.
+    ///
+    /// `include_lexical` controls whether `Lex`-type queries are included.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if query expansion fails.
+    fn expand_query(&self, query: &str, include_lexical: bool) -> Result<Vec<Query>>;
+}
+
 /// Text generation engine backed by a GGUF model.
 pub struct GenerationEngine {
     /// Llama backend handle.
@@ -144,5 +162,14 @@ impl GenerationEngine {
         }
 
         Ok(queries)
+    }
+}
+
+// ─── QueryExpander impl for GenerationEngine ─────────────────────────────────
+
+impl QueryExpander for GenerationEngine {
+    fn expand_query(&self, query: &str, include_lexical: bool) -> Result<Vec<Query>> {
+        // Delegate to the inherent method.
+        GenerationEngine::expand_query(self, query, include_lexical)
     }
 }

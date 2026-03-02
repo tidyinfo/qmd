@@ -1,6 +1,9 @@
 use anyhow::Result;
 use std::path::PathBuf;
 
+use crate::generate::QueryExpander;
+use crate::search::Query;
+
 pub trait LlmDriver: Send + Sync {
     fn embed(&self, text: &str) -> Result<Vec<f32>>;
     fn complete(&self, prompt: &str) -> Result<String>;
@@ -159,6 +162,42 @@ impl LlmDriver for InferenceEngine {
     fn driver_name(&self) -> &str {
         match self {
             Self::Remote(d) => d.driver_name(),
+        }
+    }
+}
+
+// ─── QueryExpander impl ───────────────────────────────────────────────────────
+
+/// Builds the LLM expansion prompt identical to [`GenerationEngine`].
+fn build_expansion_prompt(query: &str) -> String {
+    format!(
+        "Expand this search query into different forms for retrieval.\n\
+         Output format (one per line):\n\
+         lex: keyword terms for BM25 search\n\
+         vec: semantic query for vector search\n\
+         hyde: hypothetical document that would answer the query\n\n\
+         Query: {query}\n"
+    )
+}
+
+impl QueryExpander for RemoteDriver {
+    fn expand_query(&self, query: &str, include_lexical: bool) -> crate::error::Result<Vec<Query>> {
+        let prompt = build_expansion_prompt(query);
+        let text = self
+            .complete(&prompt)
+            .map_err(|e| crate::error::Error::Model(e.to_string()))?;
+        let mut queries = Query::from_llm_output(&text, query);
+        if !include_lexical {
+            queries.retain(|q| q.kind != crate::search::QueryType::Lex);
+        }
+        Ok(queries)
+    }
+}
+
+impl QueryExpander for InferenceEngine {
+    fn expand_query(&self, query: &str, include_lexical: bool) -> crate::error::Result<Vec<Query>> {
+        match self {
+            Self::Remote(d) => d.expand_query(query, include_lexical),
         }
     }
 }
