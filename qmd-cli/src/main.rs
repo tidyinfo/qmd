@@ -70,12 +70,13 @@ enum CollectionCommands {
 
 fn open_db(db_path: &PathBuf) -> Result<rusqlite::Connection> {
     unsafe {
-        use rusqlite::auto_extension::{RawAutoExtension, register_auto_extension};
-        register_auto_extension(std::mem::transmute(
-            sqlite_vec::sqlite3_vec_init as *const (),
-        ))?;
+        use rusqlite::auto_extension::register_auto_extension;
+        let vec_init: rusqlite::auto_extension::RawAutoExtension =
+            std::mem::transmute(sqlite_vec::sqlite3_vec_init as *const ());
+        register_auto_extension(vec_init)?;
     }
     let conn = rusqlite::Connection::open(db_path)?;
+    verify_vector_support(&conn)?;
     conn.execute("CREATE TABLE IF NOT EXISTS collections (id INTEGER PRIMARY KEY, name TEXT UNIQUE, path TEXT, mask TEXT)", [])?;
     conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS doc_embeddings USING vec0(doc_id INTEGER PRIMARY KEY, embedding FLOAT[384])", [])?;
     conn.execute("CREATE TABLE IF NOT EXISTS documents (id INTEGER PRIMARY KEY, collection TEXT, path TEXT UNIQUE, title TEXT, content TEXT, hash TEXT, mtime REAL)", [])?;
@@ -84,6 +85,12 @@ fn open_db(db_path: &PathBuf) -> Result<rusqlite::Connection> {
     conn.execute("CREATE TRIGGER IF NOT EXISTS documents_ad AFTER DELETE ON documents BEGIN DELETE FROM documents_fts WHERE rowid = old.id; END", [])?;
     conn.execute("CREATE TRIGGER IF NOT EXISTS documents_au AFTER UPDATE ON documents BEGIN DELETE FROM documents_fts WHERE rowid = old.id; INSERT INTO documents_fts(rowid, collection, path, title, content) VALUES(new.id, new.collection, new.path, new.title, new.content); END", [])?;
     Ok(conn)
+}
+
+fn verify_vector_support(conn: &rusqlite::Connection) -> Result<()> {
+    let version: String = conn.query_row("SELECT vec_version()", [], |row| row.get(0))?;
+    println!("✓ sqlite-vec version: {}", version);
+    Ok(())
 }
 
 fn sha256_hash(content: &str) -> String {
