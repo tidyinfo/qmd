@@ -940,8 +940,22 @@ fn cmd_search(
     full: bool,
     line_numbers: bool,
 ) -> Result<()> {
+    // For short queries that fail validation, attempt a wildcard FTS search
+    // instead of bailing immediately. This is more useful than an error when
+    // the caller (e.g. openclaw) passes single-character queries.
     if let Some(reason) = search::validate_lex_query(&query) {
-        bail!("{reason}");
+        // If query is non-empty, try it as a wildcard prefix via search_fts.
+        // search_fts already appends '*' to each term via build_fts5_query.
+        let trimmed = query.trim();
+        let meaningful: Vec<char> = trimmed
+            .chars()
+            .filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace())
+            .collect();
+        if meaningful.is_empty() {
+            bail!("{reason}");
+        }
+        // Fall through — let search_fts try with the short query as-is.
+        eprintln!("note: {reason}; attempting wildcard prefix search");
     }
 
     let results = if collections.len() > 1 {
@@ -990,8 +1004,30 @@ fn cmd_vsearch(
     full: bool,
     line_numbers: bool,
 ) -> Result<()> {
+    // For short queries that fail vector validation, fall back to FTS search
+    // rather than bailing with an error.
     if let Some(reason) = search::validate_vec_query(&query) {
-        bail!("{reason}");
+        let trimmed = query.trim();
+        let meaningful: Vec<char> = trimmed
+            .chars()
+            .filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace())
+            .collect();
+        if meaningful.is_empty() {
+            bail!("{reason}");
+        }
+        // Query is too short for embedding but not empty — fall back to FTS.
+        eprintln!("note: {reason}; falling back to keyword search");
+        return cmd_search(
+            store,
+            query,
+            collections,
+            limit,
+            format,
+            min_score,
+            false,
+            full,
+            line_numbers,
+        );
     }
 
     let mut engine = qmd::embed::EmbeddingEngine::load_default()
