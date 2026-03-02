@@ -76,16 +76,29 @@ The database is stored at `~/.cache/qmd/<name>.sqlite` and config at `~/.config/
 qmd add ./docs
 qmd add ./docs --name my-docs --mask "**/*.md"
 
-# List all collections
+# `collection` sub-command group (same as the top-level shorthands)
+qmd collection add ./docs --name my-docs
+qmd collection list
+qmd collection remove my-docs --yes
+qmd collection rename my-docs docs          # rename in config + DB
+
+# List all collections (alias for `collection list`)
 qmd collections
 
 # Re-index one or all collections (incremental, hash-based)
 qmd index
 qmd index my-docs
 
+# Re-index all collections, optionally pulling from git first
+qmd update
+qmd update --pull      # git pull each collection before indexing
+
 # Remove a collection
 qmd remove my-docs
 qmd remove my-docs --yes   # skip confirmation
+
+# Remove orphaned content/vectors, delete inactive docs, vacuum DB
+qmd cleanup
 ```
 
 ### Search
@@ -94,6 +107,7 @@ qmd remove my-docs --yes   # skip confirmation
 # BM25 full-text search
 qmd search "rust ownership"
 qmd search "query expansion" --collection my-docs --limit 5
+qmd search "memory" --min-score 0.3      # filter below threshold
 
 # BM25 + vector hybrid search with LLM query expansion
 qmd search "how does borrowing work" --deep
@@ -101,6 +115,10 @@ qmd search "how does borrowing work" --deep
 # Vector semantic search (requires embeddings)
 qmd vsearch "memory safety concepts"
 qmd vsearch "indexing pipeline" --collection my-docs --limit 5
+
+# Full hybrid search: BM25 + vector + LLM expansion + reranking
+qmd query "how does Rust handle memory safety?"
+qmd query "API design patterns" --collection my-docs --format json
 
 # Output formats: cli (default), json, md, csv, files
 qmd search "ownership" --format json
@@ -113,8 +131,21 @@ qmd vsearch "safety" --format md
 # Retrieve a document by docid, path fragment, or title
 qmd get rust-ownership
 qmd get "my-docs/README.md"
-qmd get rust --full           # print full body (default: first 500 chars)
+qmd get rust --full              # print full body (default: first 500 chars)
 qmd get rust --format json
+
+# Jump to a specific line with the :N suffix
+qmd get "guide.md:42"
+qmd get guide --from 10 --lines 20   # lines 10-29
+
+# Retrieve multiple documents by glob or comma-separated list
+qmd multi-get "notes/**"
+qmd multi-get "*.md" --max-bytes 10000
+qmd multi-get "doc1,doc2,doc3" --lines 50
+
+# List files in a collection
+qmd ls my-docs
+qmd ls my-docs src/api       # narrow to a subfolder
 ```
 
 ### Embeddings
@@ -246,14 +277,17 @@ qmd embed
 # 4. Search
 qmd search "meeting notes"
 qmd vsearch "project deadlines"
-qmd search "performance bottleneck" --deep
+qmd query "what are the performance bottlenecks?"   # full hybrid search
+qmd search "performance bottleneck" --deep          # hybrid via search flag
 
 # 5. After adding new files, re-index
-qmd index
+qmd update         # re-index all
+qmd update --pull  # git pull + re-index
 qmd embed
 
-# 6. Check health
-qmd status
+# 6. Housekeeping
+qmd cleanup        # remove orphaned data, vacuum DB
+qmd status         # check health
 ```
 
 ## Storage Layout
