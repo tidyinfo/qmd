@@ -8,10 +8,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use rusqlite::{Connection, OptionalExtension, params, ffi};
-use rusqlite::auto_extension::{register_auto_extension, RawAutoExtension};
-use std::os::raw::{c_char, c_int};
+use rusqlite::auto_extension::{RawAutoExtension, register_auto_extension};
+use rusqlite::{Connection, OptionalExtension, ffi, params};
 use sha2::{Digest, Sha256};
+use std::os::raw::{c_char, c_int};
 
 use crate::collections::ConfigManager;
 use crate::config;
@@ -174,9 +174,8 @@ impl Store {
         // 静态注册 sqlite-vec 扩展
         unsafe {
             // 将 sqlite_vec_init 转换为 RawAutoExtension 类型
-            let vec_init: RawAutoExtension = std::mem::transmute(
-                sqlite_vec::sqlite3_vec_init as *const ()
-            );
+            let vec_init: RawAutoExtension =
+                std::mem::transmute(sqlite_vec::sqlite3_vec_init as *const ());
             register_auto_extension(vec_init)?;
         }
 
