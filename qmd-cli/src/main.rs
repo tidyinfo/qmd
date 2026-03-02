@@ -1022,19 +1022,18 @@ fn cmd_vsearch(
     full: bool,
     line_numbers: bool,
 ) -> Result<()> {
-    // For short queries that fail vector validation, fall back to FTS search
-    // rather than bailing with an error.
-    if let Some(reason) = search::validate_vec_query(&query) {
-        let trimmed = query.trim();
-        let meaningful: Vec<char> = trimmed
-            .chars()
-            .filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace())
-            .collect();
-        if meaningful.is_empty() {
-            bail!("{reason}");
-        }
-        // Query is too short for embedding but not empty — fall back to FTS.
-        eprintln!("note: {reason}; falling back to keyword search");
+    // Bail immediately on truly empty queries.
+    if query.trim().is_empty() {
+        bail!("query is empty");
+    }
+
+    // For queries that fail vector validation (too short, pure punctuation),
+    // delegate entirely to cmd_search which has its own FTS→semantic fallback
+    // chain — so callers always get results rather than an error.
+    if search::validate_vec_query(&query).is_some() {
+        eprintln!(
+            "note: query not suitable for semantic search; falling back to keyword/hybrid search"
+        );
         return cmd_search(
             store,
             query,
