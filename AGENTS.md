@@ -522,81 +522,60 @@ Zig 交叉编译到 GLIBC 2.17 时会遇到 libgomp 链接问题，因为 Zig �
 
 ---
 
-## 🔄 最新更新 (2024-03-02 23:10)
+## 🔄 最新更新 (2026-03-03)
 
-### 全量业务测试结果
+### Phase 2 完成 - 核心业务与增强功能
 
-**测试脚本**: `test_full.sh`
-
-| 测试项 | 结果 | 说明 |
-|--------|------|------|
-| collection add | ✅ PASS | 文档索引成功 |
-| embed | ✅ PASS | 嵌入生成正常 |
-| search (关键词) | ✅ PASS | BM25 搜索工作正常 |
-| vsearch (语义) | ❌ FAIL | 需要真实嵌入模型 |
-| get (内容提取) | ✅ PASS | 文档检索正常 |
-| MCP list_tools | ❌ FAIL | MCP 协议需要调试 |
-| 增量搜索 | ❌ FAIL | FTS5 触发器问题 |
-
-**通过率**: 5/8 (62.5%)
-
-### 已实现功能
-
-- ✅ vec0 静态链接
-- ✅ 文档索引 (collection add)
-- ✅ BM25 全文搜索
-- ✅ 文档检索 (get)
-- ✅ 集合管理 (list/remove)
-- ✅ 状态查看 (status)
-
-### 待完善功能
-
-- ⚠️ vsearch 语义搜索 (需要嵌入模型集成)
-- ⚠️ MCP 协议 (需要更多调试)
-- ⚠️ 增量更新 (FTS5 触发器需要修复)
-
-### 编译方法
-
-```bash
-cd /home/tias/tmp/qmd-standalone
-export CFLAGS="-fno-builtin-memcmp"
-cargo build --release
-```
-
-### 运行测试
-
-```bash
-./test_full.sh
-```
+| 功能 | 文件 | 说明 |
+|------|------|------|
+| **混合搜索** | `qmd/src/hybrid.rs` | BM25 + Vector 并行检索，RRF 融合算法 |
+| **智能分块** | `qmd/src/chunker.rs` | 900 tokens 目标大小，15% 重叠区 |
+| **MCP 协议** | `qmd-cli/src/mcp.rs` | JSON-RPC 2.0 实现，tools/list-call 支持 |
 
 ### 二进制位置
 
 ```
-/home/tias/tmp/qmd-standalone/target/release/qmd
+/home/tias/tmp/qmd-standalone/target/release/qmd (10MB)
 ```
 
-### 使用示例
+### 编译命令
 
 ```bash
-# 添加集合
-./qmd --db /tmp/test.db collection add ~/docs --name my_docs
-
-# 搜索
-./qmd --db /tmp/test.db search "Rust 编程"
-
-# JSON 输出
-./qmd --db /tmp/test.db search "Rust" --json
-
-# 获取文档
-./qmd --db /tmp/test.db get "rust"
-
-# 查看状态
-./qmd --db /tmp/test.db status
+cd /home/tias/tmp/qmd-standalone
+export AWS_LC_SYS_NO_PREFIX=1
+export CFLAGS="-fno-builtin-memcmp"
+cargo build --release
 ```
 
-### 技术说明
+### 新增命令
 
-**FTS5 配置**: 使用 `content=''` 模式 (contentless) 以获得更好性能。
+```bash
+# MCP 服务器模式 (用于 AI Agent)
+./qmd mcp
+
+# 嵌入生成
+./qmd embed
+
+# 向量语义搜索
+./qmd vsearch "系统性能优化"
+```
+
+### 技术细节
+
+**RRF 融合算法**:
+- K = 60 常量
+- Top 1 结果 +0.05 Bonus
+- 支持 BM25 / Vector / Hybrid 搜索源
+
+**智能分块**:
+- 目标大小: 900 tokens
+- 重叠区: 15% (135 tokens)
+- 断点优先级: 标题 > 段落 > 行
+
+**MCP 协议**:
+- 支持 tools/list, tools/call
+- 工具: qmd_search, qmd_get, qmd_collections
+- 错误码遵循 JSON-RPC 2.0 标准
 
 **vec0 注册**: 通过 `rusqlite::auto_extension::register_auto_extension` 在数据库打开时注册。
 
