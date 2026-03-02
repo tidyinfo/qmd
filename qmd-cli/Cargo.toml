@@ -18,7 +18,7 @@ sha2.workspace = true
 dirs.workspace = true
 llama-cpp-2.workspace = true
 humantime.workspace = true
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 indicatif = "0.17"
 
 [lints]
