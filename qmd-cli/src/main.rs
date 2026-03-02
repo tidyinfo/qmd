@@ -1,5 +1,7 @@
 //! QMD CLI - Minimal working implementation
 
+mod mcp;
+
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use rusqlite::OptionalExtension;
@@ -417,44 +419,132 @@ fn main() -> Result<()> {
             println!("✓ Updated {}", c);
         }
         Commands::Mcp => {
+            use mcp::{McpRequest, McpResponse, server_info, tools_list};
+
             let stdin = io::stdin();
             let stdout = io::stdout();
             let mut out = stdout.lock();
-            let init_resp = r#"{"jsonrpc":"2.0","id":null,"result":{"protocolVersion":"2024-11-05","capabilities":{},"serverInfo":{"name":"qmd","version":"0.1"}}}"#;
-            writeln!(out, "{}", init_resp)?;
+
+            let init_resp = server_info();
+            writeln!(out, "{}", serde_json::to_string(&init_resp).unwrap())?;
+
             for line in stdin.lock().lines() {
-                let line = line?;
-                if let Ok(req) = serde_json::from_str::<serde_json::Value>(&line) {
-                    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
-                    match method {
-                        "tools/list" => {
-                            let list_resp = r#"{"jsonrpc":"2.0","id":null,"result":{"tools":[{"name":"qmd_search","description":"Search","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}}"#;
-                            writeln!(out, "{}", list_resp)?;
-                        }
-                        "tools/call" => {
-                            if let Some(params) = req.get("params") {
-                                let name =
-                                    params.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                                let args = params.get("arguments");
-                                if name == "qmd_search" {
-                                    let q = args
+                let line = match line {
+                    Ok(l) => l,
+                    Err(_) => break,
+                };
+
+                let req: McpRequest = match serde_json::from_str(&line) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let resp = McpResponse::error(None, -32700, format!("Parse error: {}", e));
+                        writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
+                        continue;
+                    }
+                };
+
+                match req.method.as_str() {
+                    "tools/list" => {
+                        let resp = tools_list();
+                        writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
+                    }
+                    "tools/call" => {
+                        if let Some(params) = req.params {
+                            let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+                            let args = params.get("arguments");
+
+                            match name {
+                                "qmd_search" => {
+                                    let query = args
                                         .and_then(|a| a.get("query"))
                                         .and_then(|q| q.as_str())
                                         .unwrap_or("");
-                                    let conn = open_db(&cli.db).unwrap();
-                                    let rs: Vec<_> = conn.prepare("SELECT id, title, path FROM documents WHERE content LIKE ? LIMIT 10").unwrap().query_map(rusqlite::params![format!("%{}%", q)], |row| Ok(json!({"id":row.get::<_,i64>(0)?,"title":row.get::<_,String>(1)?,"path":row.get::<_,String>(2)?}))).unwrap().filter_map(|r|r.ok()).collect();
-                                    writeln!(
-                                        out,
-                                        "{}",
-                                        json!({"jsonrpc":"2.0","id":req.get("id"),"result":{"content":[{"type":"text","text":serde_json::to_string(&rs).unwrap_or_default()}]}})
-                                    )?;
+                                    let conn = match open_db(&cli.db) {
+                                        Ok(c) => c,
+                                        Err(e) => {
+                                            let resp = McpResponse::error(
+                                                req.id,
+                                                -32603,
+                                                format!("DB error: {}", e),
+                                            );
+                                            writeln!(
+                                                out,
+                                                "{}",
+                                                serde_json::to_string(&resp).unwrap()
+                                            )?;
+                                            continue;
+                                        }
+                                    };
+
+                                    let rs: Vec<_> = conn.prepare(
+                                        "SELECT id, title, path, content FROM documents WHERE content LIKE ? LIMIT 10"
+                                    ).unwrap().query_map(rusqlite::params![format!("%{}%", query)], |row| {
+                                        Ok(json!({
+                                            "id": row.get::<_, i64>(0)?,
+                                            "title": row.get::<_, String>(1)?,
+                                            "path": row.get::<_, String>(2)?,
+                                            "preview": row.get::<_, String>(3)?.chars().take(200).collect::<String>()
+                                        }))
+                                    }).unwrap().filter_map(|r| r.ok()).collect();
+
+                                    let resp = McpResponse::success(
+                                        req.id,
+                                        json!({"content": [{"type": "text", "text": serde_json::to_string(&rs).unwrap_or_default()}]}),
+                                    );
+                                    writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
+                                }
+                                "qmd_collections" => {
+                                    let conn = match open_db(&cli.db) {
+                                        Ok(c) => c,
+                                        Err(e) => {
+                                            let resp = McpResponse::error(
+                                                req.id,
+                                                -32603,
+                                                format!("DB error: {}", e),
+                                            );
+                                            writeln!(
+                                                out,
+                                                "{}",
+                                                serde_json::to_string(&resp).unwrap()
+                                            )?;
+                                            continue;
+                                        }
+                                    };
+
+                                    let cols: Vec<_> = conn.prepare("SELECT name, path FROM collections")
+                                        .unwrap().query_map([], |row| {
+                                            Ok(json!({"name": row.get::<_, String>(0)?, "path": row.get::<_, String>(1)?}))
+                                        }).unwrap().filter_map(|r| r.ok()).collect();
+
+                                    let resp =
+                                        McpResponse::success(req.id, json!({"collections": cols}));
+                                    writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
+                                }
+                                _ => {
+                                    let resp = McpResponse::error(
+                                        req.id,
+                                        -32601,
+                                        format!("Unknown tool: {}", name),
+                                    );
+                                    writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
                                 }
                             }
+                        } else {
+                            let resp =
+                                McpResponse::error(req.id, -32600, "Missing params".to_string());
+                            writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
                         }
-                        _ => {}
+                    }
+                    _ => {
+                        let resp = McpResponse::error(
+                            req.id,
+                            -32601,
+                            format!("Unknown method: {}", req.method),
+                        );
+                        writeln!(out, "{}", serde_json::to_string(&resp).unwrap())?;
                     }
                 }
-                out.flush()?;
+                let _ = out.flush();
             }
         }
     }
