@@ -940,54 +940,72 @@ fn cmd_search(
     full: bool,
     line_numbers: bool,
 ) -> Result<()> {
-    // For short queries that fail validation, attempt a wildcard FTS search
-    // instead of bailing immediately. This is more useful than an error when
-    // the caller (e.g. openclaw) passes single-character queries.
-    if let Some(reason) = search::validate_lex_query(&query) {
-        // If query is non-empty, try it as a wildcard prefix via search_fts.
-        // search_fts already appends '*' to each term via build_fts5_query.
-        let trimmed = query.trim();
-        let meaningful: Vec<char> = trimmed
-            .chars()
-            .filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace())
-            .collect();
-        if meaningful.is_empty() {
-            bail!("{reason}");
-        }
-        // Fall through — let search_fts try with the short query as-is.
-        eprintln!("note: {reason}; attempting wildcard prefix search");
+    // Bail immediately on truly empty queries.
+    if query.trim().is_empty() {
+        bail!("query is empty");
     }
 
-    let results = if collections.len() > 1 {
-        // Multi-collection: search each collection and merge by score.
-        let mut all: Vec<qmd::SearchResult> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for coll in &collections {
-            let r = if deep {
-                run_deep_search(store, &query, Some(coll.as_str()), limit)?
-            } else {
-                store.search_fts(&query, limit, Some(coll.as_str()))?
-            };
-            for item in r {
-                if seen.insert(item.doc.hash.clone()) {
-                    all.push(item);
+    // Determine whether FTS can handle this query at all.
+    let fts_valid = search::validate_lex_query(&query).is_none();
+
+    // Helper: run FTS or deep search across one or many collections.
+    let run_fts = |use_deep: bool| -> Result<Vec<qmd::SearchResult>> {
+        if collections.len() > 1 {
+            let mut all: Vec<qmd::SearchResult> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            for coll in &collections {
+                let r = if use_deep {
+                    run_deep_search(store, &query, Some(coll.as_str()), limit)?
+                } else {
+                    store.search_fts(&query, limit, Some(coll.as_str()))?
+                };
+                for item in r {
+                    if seen.insert(item.doc.hash.clone()) {
+                        all.push(item);
+                    }
                 }
             }
-        }
-        all.sort_by(|a, b| {
-            b.score
-                .partial_cmp(&a.score)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
-        all.truncate(limit);
-        all
-    } else {
-        let collection = collections.first().map(String::as_str);
-        if deep {
-            run_deep_search(store, &query, collection, limit)?
+            all.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            all.truncate(limit);
+            Ok(all)
         } else {
-            store.search_fts(&query, limit, collection)?
+            let collection = collections.first().map(String::as_str);
+            if use_deep {
+                run_deep_search(store, &query, collection, limit)
+            } else {
+                store
+                    .search_fts(&query, limit, collection)
+                    .map_err(Into::into)
+            }
         }
+    };
+
+    let results = if deep {
+        // Explicit --deep flag: always use structured search.
+        run_fts(true)?
+    } else if fts_valid {
+        // Normal FTS path. If FTS returns nothing, fall back to structured
+        // search so that Chinese text, long natural-language queries, and
+        // other FTS-hostile inputs still get useful results.
+        let fts_results = run_fts(false)?;
+        if fts_results.is_empty() {
+            eprintln!(
+                "note: FTS returned no results for {:?}; falling back to semantic search",
+                query
+            );
+            run_fts(true).unwrap_or_default()
+        } else {
+            fts_results
+        }
+    } else {
+        // Query is invalid for FTS (pure punctuation, empty, too short ASCII).
+        // Skip FTS entirely and go straight to structured search.
+        eprintln!("note: query not suitable for keyword search; using semantic search");
+        run_fts(true).unwrap_or_default()
     };
 
     print_results(results, format, &query, min_score, full, line_numbers)
