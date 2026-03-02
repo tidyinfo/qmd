@@ -28,6 +28,7 @@
 //! ```
 
 pub mod chunk;
+pub mod chunker;
 pub mod collections;
 pub mod config;
 pub mod document;
@@ -48,6 +49,7 @@ pub mod search;
 )]
 pub mod store;
 
+pub use chunker::{Chunk, SmartChunker};
 pub use collections::ConfigManager;
 pub use document::{Document, SearchResult, SearchSource};
 pub use error::{Error, Result};
