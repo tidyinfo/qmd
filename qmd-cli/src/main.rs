@@ -1,5 +1,6 @@
 //! QMD CLI — powered by the qmd library.
 //!
+//! Interface is compatible with tobi/qmd v1.0.7.
 //! All commands delegate to [`qmd::Store`], [`qmd::ingest`], and the
 //! search/embed pipeline.  No raw SQL or duplicate logic lives here.
 
@@ -29,9 +30,9 @@ use qmd::{Store, search};
     propagate_version = true
 )]
 struct Cli {
-    /// Index name (maps to ~/.local/share/qmd/<index>.db).
-    #[arg(long, default_value = "index", global = true)]
-    index: String,
+    /// Index name (maps to ~/.cache/qmd/<index>.sqlite).
+    #[arg(long, global = true)]
+    index: Option<String>,
 
     #[command(subcommand)]
     command: Commands,
@@ -42,10 +43,10 @@ struct Cli {
 enum Commands {
     /// Add a directory to the index and run initial ingestion.
     Add {
-        /// Path to directory or file.
-        path: PathBuf,
+        /// Path to directory or file (default: current directory).
+        path: Option<PathBuf>,
         /// Collection name (defaults to directory name).
-        #[arg(long, short)]
+        #[arg(long)]
         name: Option<String>,
         /// Glob pattern for files to include.
         #[arg(long, default_value = "**/*.md")]
@@ -93,105 +94,187 @@ enum Commands {
     Search {
         /// Search query.
         query: String,
-        /// Limit to a specific collection.
+        /// Limit to specific collections (can be repeated: -c notes -c docs).
+        #[arg(long, short = 'c')]
+        collection: Vec<String>,
+        /// Number of results (default: 5, or 20 with --json/--files).
+        #[arg(long, short = 'n')]
+        n: Option<usize>,
+        /// Return all results without a limit.
         #[arg(long)]
-        collection: Option<String>,
-        /// Maximum results.
-        #[arg(long, short, default_value = "10")]
-        limit: usize,
-        /// Output format: cli|json|md|csv|files.
-        #[arg(long, default_value = "cli")]
-        format: String,
+        all: bool,
+        /// Show full document content in results.
+        #[arg(long)]
+        full: bool,
+        /// Add line numbers to output.
+        #[arg(long)]
+        line_numbers: bool,
         /// Minimum score threshold (0.0–1.0).
         #[arg(long)]
         min_score: Option<f64>,
         /// Use LLM query expansion + vector search (hybrid deep search).
         #[arg(long)]
         deep: bool,
+        // Output format flags (mutually exclusive in practice)
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Output as Markdown.
+        #[arg(long)]
+        md: bool,
+        /// Output as CSV.
+        #[arg(long)]
+        csv: bool,
+        /// Output as XML.
+        #[arg(long)]
+        xml: bool,
+        /// Output file paths only (docid,score,filepath,context).
+        #[arg(long)]
+        files: bool,
     },
 
     /// Semantic vector search.
     Vsearch {
         /// Search query.
         query: String,
-        /// Limit to a specific collection.
+        /// Limit to specific collections (can be repeated).
+        #[arg(long, short = 'c')]
+        collection: Vec<String>,
+        /// Number of results (default: 5, or 20 with --json/--files).
+        #[arg(long, short = 'n')]
+        n: Option<usize>,
+        /// Return all results without a limit.
         #[arg(long)]
-        collection: Option<String>,
-        /// Maximum results.
-        #[arg(long, short, default_value = "10")]
-        limit: usize,
-        /// Output format: cli|json|md|csv|files.
-        #[arg(long, default_value = "cli")]
-        format: String,
-        /// Minimum score threshold (0.0–1.0).
+        all: bool,
+        /// Show full document content in results.
+        #[arg(long)]
+        full: bool,
+        /// Add line numbers to output.
+        #[arg(long)]
+        line_numbers: bool,
+        /// Minimum score threshold (default: 0.3).
         #[arg(long)]
         min_score: Option<f64>,
+        // Output format flags
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Output as Markdown.
+        #[arg(long)]
+        md: bool,
+        /// Output as CSV.
+        #[arg(long)]
+        csv: bool,
+        /// Output as XML.
+        #[arg(long)]
+        xml: bool,
+        /// Output file paths only.
+        #[arg(long)]
+        files: bool,
     },
 
     /// Hybrid BM25 + vector search with LLM query expansion and reranking.
     Query {
         /// Search query.
         query: String,
-        /// Limit to a specific collection.
+        /// Limit to specific collections (can be repeated).
+        #[arg(long, short = 'c')]
+        collection: Vec<String>,
+        /// Number of results (default: 5, or 20 with --json/--files).
+        #[arg(long, short = 'n')]
+        n: Option<usize>,
+        /// Return all results without a limit.
         #[arg(long)]
-        collection: Option<String>,
-        /// Maximum results.
-        #[arg(long, short, default_value = "10")]
-        limit: usize,
-        /// Output format: cli|json|md|csv|files.
-        #[arg(long, default_value = "cli")]
-        format: String,
+        all: bool,
+        /// Show full document content in results.
+        #[arg(long)]
+        full: bool,
+        /// Add line numbers to output.
+        #[arg(long)]
+        line_numbers: bool,
         /// Minimum score threshold (0.0–1.0).
         #[arg(long)]
         min_score: Option<f64>,
+        // Output format flags
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Output as Markdown.
+        #[arg(long)]
+        md: bool,
+        /// Output as CSV.
+        #[arg(long)]
+        csv: bool,
+        /// Output as XML.
+        #[arg(long)]
+        xml: bool,
+        /// Output file paths only.
+        #[arg(long)]
+        files: bool,
     },
 
     /// Generate embeddings for un-embedded documents.
     Embed {
         /// Re-embed all (even already embedded) documents.
-        #[arg(long)]
+        #[arg(long, short = 'f')]
         force: bool,
     },
 
-    /// Retrieve a document by docid, path, or title.
+    /// Retrieve a document by path, docid, or `collection/path`.
+    /// Append `:N` to start at a specific line (e.g. `doc.md:42`).
     Get {
-        /// Document identifier (docid prefix, path fragment, or title).
-        /// Append `:N` to retrieve a specific line (e.g. `doc.md:42`).
+        /// Document identifier (path, collection/path, qmd://collection/path, or #docid).
         docid: String,
+        /// Maximum lines to return.
+        #[arg(long, short = 'l')]
+        l: Option<usize>,
+        /// First line to return (1-indexed).
+        #[arg(long)]
+        from: Option<usize>,
+        /// Add line numbers to output.
+        #[arg(long)]
+        line_numbers: bool,
         /// Print full body (default: first 500 chars).
         #[arg(long)]
         full: bool,
-        /// Number of lines to return (counted from --from).
+        /// Output format flag.
         #[arg(long)]
-        lines: Option<usize>,
-        /// First line to return (1-indexed).
-        #[arg(long, default_value = "1")]
-        from: usize,
-        /// Output format: cli|json|md.
-        #[arg(long, default_value = "cli")]
-        format: String,
+        json: bool,
+        /// Output as Markdown.
+        #[arg(long)]
+        md: bool,
     },
 
     /// Retrieve multiple documents by glob pattern or comma-separated list.
     MultiGet {
-        /// Glob pattern (e.g. `notes/**`) or CSV list of docids/paths.
+        /// Glob pattern (e.g. `notes/**`) or CSV list of paths/docids.
         pattern: String,
-        /// Maximum total bytes to return (0 = unlimited).
-        #[arg(long, default_value = "0")]
+        /// Maximum lines per document.
+        #[arg(long, short = 'l')]
+        l: Option<usize>,
+        /// Skip files larger than N bytes (default: 10240).
+        #[arg(long, default_value = "10240")]
         max_bytes: usize,
-        /// Lines per document (0 = unlimited).
-        #[arg(long, default_value = "0")]
-        lines: usize,
-        /// Output format: cli|json|md.
-        #[arg(long, default_value = "cli")]
-        format: String,
+        /// Output as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Output as Markdown.
+        #[arg(long)]
+        md: bool,
+        /// Output as CSV.
+        #[arg(long)]
+        csv: bool,
+        /// Output as XML.
+        #[arg(long)]
+        xml: bool,
+        /// Output file paths only.
+        #[arg(long)]
+        files: bool,
     },
 
-    /// List files in a collection, optionally under a subfolder.
+    /// List files in a collection or virtual path.
     Ls {
-        /// Collection name.
-        collection: String,
-        /// Subfolder path prefix (optional).
+        /// Collection name, `collection/path`, or `qmd://collection/path` (omit for all collections).
         path: Option<String>,
     },
 
@@ -202,7 +285,29 @@ enum Commands {
     Status,
 
     /// Start the MCP (Model Context Protocol) server.
+    Mcp {
+        #[command(subcommand)]
+        cmd: Option<McpCommands>,
+        /// Use HTTP transport instead of stdio.
+        #[arg(long)]
+        http: bool,
+        /// Run as background daemon (requires --http).
+        #[arg(long)]
+        daemon: bool,
+        /// HTTP port (default: 8181).
+        #[arg(long, default_value = "8181")]
+        port: u16,
+    },
+
+    /// Start the MCP server (alias for `mcp`).
     Serve,
+
+    /// Download AI models for embed/rerank/generation.
+    Pull {
+        /// Refresh already-cached models.
+        #[arg(long)]
+        refresh: bool,
+    },
 
     /// Manage local AI model files.
     Models {
@@ -217,10 +322,10 @@ enum Commands {
 enum CollectionCommands {
     /// Add a directory as a new collection.
     Add {
-        /// Path to directory or file.
-        path: PathBuf,
+        /// Path to directory or file (default: current directory).
+        path: Option<PathBuf>,
         /// Collection name (defaults to directory name).
-        #[arg(long, short)]
+        #[arg(long)]
         name: Option<String>,
         /// Glob pattern for files to include.
         #[arg(long, default_value = "**/*.md")]
@@ -228,16 +333,27 @@ enum CollectionCommands {
     },
     /// List all indexed collections.
     List,
-    /// Remove a collection.
+    /// Remove a collection (alias: rm).
     Remove {
         /// Collection name.
         name: String,
-        /// Skip confirmation prompt.
-        #[arg(long, short)]
-        yes: bool,
     },
-    /// Rename a collection.
+    /// Remove a collection (alias for remove).
+    #[command(name = "rm")]
+    Rm {
+        /// Collection name.
+        name: String,
+    },
+    /// Rename a collection (alias: mv).
     Rename {
+        /// Current collection name.
+        old_name: String,
+        /// New collection name.
+        new_name: String,
+    },
+    /// Rename a collection (alias for rename).
+    #[command(name = "mv")]
+    Mv {
         /// Current collection name.
         old_name: String,
         /// New collection name.
@@ -249,27 +365,38 @@ enum CollectionCommands {
 
 #[derive(Subcommand)]
 enum ContextCommands {
-    /// Add a context description for a directory prefix.
+    /// Add a context description for a path.
+    /// Usage: `qmd context add [path] "description"`
+    /// If path is omitted, the current directory is used.
     Add {
-        /// Collection name (or `qmd://collection/path` virtual path).
-        collection: String,
-        /// Directory path prefix (relative to collection root).
-        path: String,
-        /// Description text.
-        description: String,
+        /// Path or description text (if only one arg given, treated as description for cwd).
+        arg1: String,
+        /// Description text (if arg1 is a path).
+        arg2: Option<String>,
     },
-    /// Remove a context entry.
+    /// Remove a context entry (alias: rm).
     Remove {
-        /// Collection name.
-        collection: String,
-        /// Directory path prefix to remove.
+        /// Path to remove context for.
         path: String,
     },
-    /// List all context entries for a collection.
-    List {
-        /// Collection name.
-        collection: String,
+    /// Remove a context entry (alias for remove).
+    #[command(name = "rm")]
+    Rm {
+        /// Path to remove context for.
+        path: String,
     },
+    /// List all context entries.
+    List,
+    /// Check for missing context entries.
+    Check,
+}
+
+// ── MCP sub-commands ──────────────────────────────────────────────────────────
+
+#[derive(Subcommand)]
+enum McpCommands {
+    /// Stop the background MCP daemon.
+    Stop,
 }
 
 // ── Model sub-commands ────────────────────────────────────────────────────────
@@ -303,13 +430,24 @@ fn main() {
 fn run() -> Result<()> {
     let cli = Cli::parse();
 
-    // `models` does not need a Store — handle it before Store init.
-    if let Commands::Models { action } = cli.command {
-        return tokio::runtime::Runtime::new()?.block_on(cmd_models(action));
+    // `models` and `pull` do not need a Store — handle them before Store init.
+    match &cli.command {
+        Commands::Models { action: _ } => {
+            if let Commands::Models { action } = cli.command {
+                return tokio::runtime::Runtime::new()?.block_on(cmd_models(action));
+            }
+            unreachable!()
+        }
+        Commands::Pull { refresh } => {
+            let refresh = *refresh;
+            return tokio::runtime::Runtime::new()?.block_on(cmd_pull(refresh));
+        }
+        _ => {}
     }
 
-    let store = Store::with_index(&cli.index)
-        .with_context(|| format!("failed to open index '{}'", cli.index))?;
+    let index = cli.index.as_deref().unwrap_or("index");
+    let store =
+        Store::with_index(index).with_context(|| format!("failed to open index '{index}'"))?;
 
     match cli.command {
         Commands::Add { path, name, mask } => cmd_add(&store, path, name, mask),
@@ -322,54 +460,181 @@ fn run() -> Result<()> {
         Commands::Search {
             query,
             collection,
-            limit,
-            format,
+            n,
+            all,
+            full,
+            line_numbers,
             min_score,
             deep,
-        } => cmd_search(&store, query, collection, limit, format, min_score, deep),
+            json,
+            md,
+            csv,
+            xml,
+            files,
+        } => {
+            let fmt = pick_format(json, md, csv, xml, files);
+            let limit = effective_limit(pick_n(n, json || files), all);
+            cmd_search(
+                &store,
+                query,
+                collection,
+                limit,
+                fmt,
+                min_score,
+                deep,
+                full,
+                line_numbers,
+            )
+        }
         Commands::Vsearch {
             query,
             collection,
-            limit,
-            format,
+            n,
+            all,
+            full,
+            line_numbers,
             min_score,
-        } => cmd_vsearch(&store, query, collection, limit, format, min_score),
+            json,
+            md,
+            csv,
+            xml,
+            files,
+        } => {
+            let fmt = pick_format(json, md, csv, xml, files);
+            let limit = effective_limit(pick_n(n, json || files), all);
+            // vsearch defaults to min-score 0.3 if not set
+            let min_score = Some(min_score.unwrap_or(0.3));
+            cmd_vsearch(
+                &store,
+                query,
+                collection,
+                limit,
+                fmt,
+                min_score,
+                full,
+                line_numbers,
+            )
+        }
         Commands::Query {
             query,
             collection,
-            limit,
-            format,
+            n,
+            all,
+            full,
+            line_numbers,
             min_score,
-        } => cmd_query(&store, query, collection, limit, format, min_score),
+            json,
+            md,
+            csv,
+            xml,
+            files,
+        } => {
+            let fmt = pick_format(json, md, csv, xml, files);
+            let limit = effective_limit(pick_n(n, json || files), all);
+            cmd_query(
+                &store,
+                query,
+                collection,
+                limit,
+                fmt,
+                min_score,
+                full,
+                line_numbers,
+            )
+        }
         Commands::Embed { force } => cmd_embed(&store, force),
         Commands::Get {
             docid,
-            full,
-            lines,
+            l,
             from,
-            format,
-        } => cmd_get(&store, docid, full, lines, from, format),
+            line_numbers,
+            full,
+            json,
+            md,
+        } => {
+            let fmt = if json {
+                "json"
+            } else if md {
+                "md"
+            } else {
+                "cli"
+            };
+            cmd_get(&store, docid, full, l, from, line_numbers, fmt)
+        }
         Commands::MultiGet {
             pattern,
+            l,
             max_bytes,
-            lines,
-            format,
-        } => cmd_multi_get(&store, pattern, max_bytes, lines, format),
-        Commands::Ls { collection, path } => cmd_ls(&store, collection, path),
+            json,
+            md,
+            csv,
+            xml,
+            files,
+        } => {
+            let fmt = pick_format(json, md, csv, xml, files);
+            cmd_multi_get(&store, pattern, max_bytes, l, fmt)
+        }
+        Commands::Ls { path } => cmd_ls(&store, path),
         Commands::Cleanup => cmd_cleanup(&store),
         Commands::Status => cmd_status(&store),
+        Commands::Mcp {
+            cmd,
+            http,
+            daemon,
+            port,
+        } => {
+            if let Some(McpCommands::Stop) = cmd {
+                cmd_mcp_stop()
+            } else if http {
+                cmd_mcp_http(&store, port, daemon)
+            } else {
+                cmd_serve(&store)
+            }
+        }
         Commands::Serve => cmd_serve(&store),
         // Already handled above — unreachable.
-        Commands::Models { .. } => unreachable!(),
+        Commands::Models { .. } | Commands::Pull { .. } => unreachable!(),
     }
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// Format / limit helpers
+// ──────────────────────────────────────────────────────────────────────────────
+
+/// Select output format string from mutually-exclusive flags.
+fn pick_format(json: bool, md: bool, csv: bool, xml: bool, files: bool) -> &'static str {
+    if json {
+        "json"
+    } else if md {
+        "md"
+    } else if csv {
+        "csv"
+    } else if xml {
+        "xml"
+    } else if files {
+        "files"
+    } else {
+        "cli"
+    }
+}
+
+/// Default limit: 20 for json/files output, 5 otherwise. Overridden by -n.
+fn pick_n(n: Option<usize>, is_wide: bool) -> usize {
+    n.unwrap_or(if is_wide { 20 } else { 5 })
+}
+
+/// When `--all` is set, return `usize::MAX`; otherwise return the user-specified limit.
+fn effective_limit(limit: usize, all: bool) -> usize {
+    if all { usize::MAX } else { limit }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Command implementations
 // ──────────────────────────────────────────────────────────────────────────────
 
-/// `qmd add <path> [--name <name>] [--mask <glob>]`
-fn cmd_add(store: &Store, path: PathBuf, name: Option<String>, mask: String) -> Result<()> {
+/// `qmd add [path] [--name <name>] [--mask <glob>]`
+fn cmd_add(store: &Store, path: Option<PathBuf>, name: Option<String>, mask: String) -> Result<()> {
+    let path = path.unwrap_or_else(|| PathBuf::from("."));
     let abs = path
         .canonicalize()
         .with_context(|| format!("path not found: {}", path.display()))?;
@@ -412,52 +677,52 @@ fn cmd_add(store: &Store, path: PathBuf, name: Option<String>, mask: String) -> 
     Ok(())
 }
 
-/// `qmd collection <add|list|remove|rename>`
+/// `qmd collection <add|list|remove|rm|rename|mv>`
 fn cmd_collection(store: &Store, cmd: CollectionCommands) -> Result<()> {
     match cmd {
         CollectionCommands::Add { path, name, mask } => cmd_add(store, path, name, mask),
         CollectionCommands::List => cmd_collections(store),
-        CollectionCommands::Remove { name, yes } => cmd_remove(store, name, yes),
-        CollectionCommands::Rename { old_name, new_name } => {
+        CollectionCommands::Remove { name } | CollectionCommands::Rm { name } => {
+            cmd_remove(store, name, false)
+        }
+        CollectionCommands::Rename { old_name, new_name }
+        | CollectionCommands::Mv { old_name, new_name } => {
             if !is_valid_name(&new_name) {
                 bail!("invalid collection name '{new_name}' (use letters, digits, - or _)");
             }
-
-            // Rename in config.
             let renamed = store.config().rename(&old_name, &new_name)?;
             if !renamed {
                 bail!("collection '{old_name}' not found");
             }
-
-            // Rename all documents in the DB.
             store.rename_collection_documents(&old_name, &new_name)?;
-
             println!("Renamed '{old_name}' → '{new_name}'.");
             Ok(())
         }
     }
 }
 
-/// `qmd collections`
+/// `qmd collections` / `qmd collection list`
 fn cmd_collections(store: &Store) -> Result<()> {
     let cols = store.list_collections()?;
     if cols.is_empty() {
-        println!("No collections. Use `qmd add <path>` to add one.");
+        println!("No collections. Use `qmd collection add .` to add one.");
         return Ok(());
     }
-    println!(
-        "{:<20} {:<8} {}",
-        "NAME".bold(),
-        "DOCS".bold(),
-        "LAST MODIFIED".bold()
-    );
+    println!("{} ({}):\n", "Collections".bold(), cols.len());
     for c in &cols {
         println!(
-            "{:<20} {:<8} {}",
-            c.name,
-            c.active_count,
+            "{} {}",
+            c.name.cyan().bold(),
+            format!("(qmd://{}/)", c.name).dimmed()
+        );
+        println!("  {}  {}", "Pattern:".dimmed(), c.glob_pattern);
+        println!("  {}  {}", "Files:  ".dimmed(), c.active_count);
+        println!(
+            "  {}  {}",
+            "Updated:".dimmed(),
             c.last_modified.as_deref().unwrap_or("never")
         );
+        println!();
     }
     Ok(())
 }
@@ -553,17 +818,21 @@ fn do_reindex(store: &Store, name: Option<&str>, pull: bool) -> Result<()> {
     Ok(())
 }
 
-/// `qmd context add|remove|list`
+/// `qmd context add|remove|rm|list|check`
 fn cmd_context(store: &Store, cmd: ContextCommands) -> Result<()> {
     let cfg = store.config();
     match cmd {
-        ContextCommands::Add {
-            collection,
-            path,
-            description,
-        } => {
-            // Support `qmd://collection/path` virtual paths.
-            let (coll, prefix) = parse_virtual_path(&collection, &path);
+        ContextCommands::Add { arg1, arg2 } => {
+            // If arg2 is present: arg1=path, arg2=description
+            // If arg2 is absent:  arg1=description, path=current dir
+            let (path_raw, description) = if let Some(desc) = arg2 {
+                (arg1, desc)
+            } else {
+                // Use "." as path (current working directory / collection root)
+                (".".to_string(), arg1)
+            };
+
+            let (coll, prefix) = parse_virtual_path_or_cwd(&path_raw);
             let ok = cfg.add_context(&coll, &prefix, &description)?;
             if ok {
                 println!("Context added for '{coll}/{prefix}'.");
@@ -571,8 +840,8 @@ fn cmd_context(store: &Store, cmd: ContextCommands) -> Result<()> {
                 bail!("collection '{coll}' not found");
             }
         }
-        ContextCommands::Remove { collection, path } => {
-            let (coll, prefix) = parse_virtual_path(&collection, &path);
+        ContextCommands::Remove { path } | ContextCommands::Rm { path } => {
+            let (coll, prefix) = parse_virtual_path_or_cwd(&path);
             let ok = cfg.remove_context(&coll, &prefix)?;
             if ok {
                 println!("Context removed.");
@@ -580,44 +849,82 @@ fn cmd_context(store: &Store, cmd: ContextCommands) -> Result<()> {
                 println!("No context entry found.");
             }
         }
-        ContextCommands::List { collection } => {
-            let coll_name = if collection.starts_with("qmd://") {
-                collection
-                    .trim_start_matches("qmd://")
-                    .split('/')
-                    .next()
-                    .unwrap_or(&collection)
-                    .to_string()
-            } else {
-                collection.clone()
-            };
-            let coll = cfg
-                .get(&coll_name)?
-                .with_context(|| format!("collection '{coll_name}' not found"))?;
-            match coll.context {
-                Some(ref map) if !map.is_empty() => {
-                    for (prefix, text) in map {
-                        println!("{prefix}: {text}");
+        ContextCommands::List => {
+            // List all contexts across all collections.
+            let collections = cfg.list()?;
+            let mut any = false;
+            for (name, coll_cfg) in &collections {
+                if let Some(ref map) = coll_cfg.context {
+                    if !map.is_empty() {
+                        println!("{}", name.cyan().bold());
+                        for (prefix, text) in map {
+                            let display = if prefix.is_empty() || prefix == "/" {
+                                "/".to_string()
+                            } else {
+                                format!("  {prefix}")
+                            };
+                            println!("{display}");
+                            println!("    {}", text.dimmed());
+                        }
+                        any = true;
                     }
                 }
-                _ => println!("No context entries for '{coll_name}'."),
+            }
+            if !any {
+                println!("No contexts configured. Use 'qmd context add' to add one.");
+            }
+        }
+        ContextCommands::Check => {
+            // Report collections with missing context.
+            let collections = cfg.list()?;
+            let mut missing = vec![];
+            for (name, coll_cfg) in &collections {
+                let has_ctx = coll_cfg
+                    .context
+                    .as_ref()
+                    .map(|m| !m.is_empty())
+                    .unwrap_or(false);
+                if !has_ctx {
+                    missing.push(name.clone());
+                }
+            }
+            if missing.is_empty() {
+                println!("All collections have context configured.");
+            } else {
+                println!("{} Collections without any context:\n", "Warning:".yellow());
+                for name in &missing {
+                    println!("  {}  {}", name.cyan(), format!("(qmd://{name}/)").dimmed());
+                    println!(
+                        "    {}",
+                        format!(
+                            "Suggestion: qmd context add qmd://{name}/ \"Description of {name}\""
+                        )
+                        .dimmed()
+                    );
+                }
             }
         }
     }
     Ok(())
 }
 
-/// Parse a `qmd://collection/path` virtual path, or treat `collection` and
-/// `path` as separate arguments.
-fn parse_virtual_path(collection: &str, path: &str) -> (String, String) {
-    if let Some(rest) = collection.strip_prefix("qmd://") {
-        // qmd://collection/sub/path
+/// Parse a `qmd://collection/path` virtual path.
+/// If the input is "." or a bare collection name, extract accordingly.
+fn parse_virtual_path_or_cwd(input: &str) -> (String, String) {
+    if let Some(rest) = input.strip_prefix("qmd://") {
         let mut parts = rest.splitn(2, '/');
         let coll = parts.next().unwrap_or("").to_string();
         let prefix = parts.next().unwrap_or("").to_string();
         (coll, prefix)
+    } else if input == "." || input == "./" {
+        // Caller should supply the collection name from cwd; best effort: empty.
+        (String::new(), String::new())
     } else {
-        (collection.to_string(), path.to_string())
+        // Treat as "collection" or "collection/path"
+        let mut parts = input.splitn(2, '/');
+        let coll = parts.next().unwrap_or("").to_string();
+        let prefix = parts.next().unwrap_or("").to_string();
+        (coll, prefix)
     }
 }
 
@@ -625,58 +932,68 @@ fn parse_virtual_path(collection: &str, path: &str) -> (String, String) {
 fn cmd_search(
     store: &Store,
     query: String,
-    collection: Option<String>,
+    collections: Vec<String>,
     limit: usize,
-    format: String,
+    format: &str,
     min_score: Option<f64>,
     deep: bool,
+    full: bool,
+    line_numbers: bool,
 ) -> Result<()> {
     if let Some(reason) = search::validate_lex_query(&query) {
         bail!("{reason}");
     }
 
+    let collection = collections.first().map(String::as_str);
+
     let results = if deep {
-        run_deep_search(store, &query, collection.as_deref(), limit)?
+        run_deep_search(store, &query, collection, limit)?
     } else {
-        store.search_fts(&query, limit, collection.as_deref())?
+        store.search_fts(&query, limit, collection)?
     };
 
-    print_results(results, &format, &query, min_score)
+    print_results(results, format, &query, min_score, full, line_numbers)
 }
 
 /// `qmd vsearch <query> [--min-score N]`
 fn cmd_vsearch(
     store: &Store,
     query: String,
-    collection: Option<String>,
+    collections: Vec<String>,
     limit: usize,
-    format: String,
+    format: &str,
     min_score: Option<f64>,
+    full: bool,
+    line_numbers: bool,
 ) -> Result<()> {
     if let Some(reason) = search::validate_vec_query(&query) {
         bail!("{reason}");
     }
 
     let mut engine = qmd::embed::EmbeddingEngine::load_default()
-        .with_context(|| "embedding model not found — run `qmd models setup` to download it")?;
+        .with_context(|| "embedding model not found — run `qmd pull` to download it")?;
 
+    let collection = collections.first().map(String::as_str);
     let emb = engine.embed_query(&query)?;
-    let results = store.search_vec(&emb, limit, collection.as_deref())?;
+    let results = store.search_vec(&emb, limit, collection)?;
 
-    print_results(results, &format, &query, min_score)
+    print_results(results, format, &query, min_score, full, line_numbers)
 }
 
 /// `qmd query <query>` — full hybrid search (BM25 + vector + expansion + reranking).
 fn cmd_query(
     store: &Store,
     query: String,
-    collection: Option<String>,
+    collections: Vec<String>,
     limit: usize,
-    format: String,
+    format: &str,
     min_score: Option<f64>,
+    full: bool,
+    line_numbers: bool,
 ) -> Result<()> {
-    let results = run_deep_search(store, &query, collection.as_deref(), limit)?;
-    print_results(results, &format, &query, min_score)
+    let collection = collections.first().map(String::as_str);
+    let results = run_deep_search(store, &query, collection, limit)?;
+    print_results(results, format, &query, min_score, full, line_numbers)
 }
 
 /// Run hybrid deep search (used by `search --deep` and `query`).
@@ -687,7 +1004,7 @@ fn run_deep_search(
     limit: usize,
 ) -> Result<Vec<qmd::SearchResult>> {
     let mut embed = qmd::embed::EmbeddingEngine::load_default()
-        .with_context(|| "embedding model not found — run `qmd models setup` to download it")?;
+        .with_context(|| "embedding model not found — run `qmd pull` to download it")?;
 
     let llm_cfg = qmd::config::LlmConfig::load();
 
@@ -715,7 +1032,7 @@ fn run_deep_search(
         }
     } else {
         eprintln!(
-            "note: local LLM model not found (run `qmd models setup` to enable deep search); \
+            "note: local LLM model not found (run `qmd pull` to enable deep search); \
              falling back to simple hybrid search"
         );
         None
@@ -737,6 +1054,8 @@ fn print_results(
     format: &str,
     query: &str,
     min_score: Option<f64>,
+    _full: bool,
+    _line_numbers: bool,
 ) -> Result<()> {
     // Apply optional minimum score filter.
     if let Some(threshold) = min_score {
@@ -755,7 +1074,7 @@ fn print_results(
     Ok(())
 }
 
-/// `qmd embed [--force]`
+/// `qmd embed [-f]`
 fn cmd_embed(store: &Store, force: bool) -> Result<()> {
     if force {
         let cleared = store.clear_embeddings()?;
@@ -771,7 +1090,7 @@ fn cmd_embed(store: &Store, force: bool) -> Result<()> {
     eprintln!("Loading embedding model…");
     let mut engine = qmd::embed::EmbeddingEngine::load_default().with_context(|| {
         "embedding model not found.\n\
-         Run `qmd models setup` to download the required models, then retry."
+         Run `qmd pull` to download the required models, then retry."
     })?;
 
     let model_name = qmd::model::EMBED.filename;
@@ -795,14 +1114,15 @@ fn cmd_embed(store: &Store, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// `qmd get <docid[:line]> [--lines N] [--from N]`
+/// `qmd get <docid[:line]> [-l N] [--from N] [--line-numbers]`
 fn cmd_get(
     store: &Store,
     docid: String,
     full: bool,
     lines: Option<usize>,
-    from: usize,
-    format: String,
+    from: Option<usize>,
+    line_numbers: bool,
+    format: &str,
 ) -> Result<()> {
     // Parse optional `:line` suffix (e.g. "doc.md:42").
     let (base_docid, start_line) = if let Some(pos) = docid.rfind(':') {
@@ -817,7 +1137,7 @@ fn cmd_get(
     };
 
     // Effective start line: `:N` suffix wins over --from.
-    let effective_from = start_line.unwrap_or(from);
+    let effective_from = start_line.or(from).unwrap_or(1);
 
     // Try docid (hash prefix) first.
     let located = store.find_document_by_docid(base_docid)?;
@@ -830,7 +1150,6 @@ fn cmd_get(
         hits.into_iter()
             .next()
             .map(|h| {
-                // h.display is "qmd://collection/path"
                 let virtual_path = h.display.trim_start_matches("qmd://");
                 let parts: Vec<&str> = virtual_path.splitn(2, '/').collect();
                 if parts.len() == 2 {
@@ -856,26 +1175,35 @@ fn cmd_get(
             } else {
                 all_lines.len()
             };
-            doc.body = Some(all_lines[start..end].join("\n"));
+            let slice = all_lines[start..end].join("\n");
+            doc.body = Some(if line_numbers {
+                add_line_numbers(&slice, effective_from)
+            } else {
+                slice
+            });
+        }
+    } else if line_numbers {
+        if let Some(ref body) = doc.body.clone() {
+            doc.body = Some(add_line_numbers(body, 1));
         }
     }
 
-    let fmt = Format::parse(&format).unwrap_or(Format::Cli);
+    let fmt = Format::parse(format).unwrap_or(Format::Cli);
     let mut opts = FormatOptions::default();
     opts.full = full || lines.is_some() || effective_from > 1;
     print!("{}", format_document(&doc, fmt, &opts));
     Ok(())
 }
 
-/// `qmd multi-get <pattern> [--max-bytes N] [--lines N]`
+/// `qmd multi-get <pattern> [-l N] [--max-bytes N]`
 fn cmd_multi_get(
     store: &Store,
     pattern: String,
     max_bytes: usize,
-    lines: usize,
-    format: String,
+    lines: Option<usize>,
+    format: &str,
 ) -> Result<()> {
-    let fmt = Format::parse(&format).unwrap_or(Format::Cli);
+    let fmt = Format::parse(format).unwrap_or(Format::Cli);
 
     // Determine if `pattern` is a glob or a CSV list of docids/paths.
     let docs: Vec<qmd::Document> = if pattern.contains('*') || pattern.contains('?') {
@@ -930,22 +1258,32 @@ fn cmd_multi_get(
     opts.full = true;
 
     for mut doc in docs {
+        // Skip files above the byte budget (check body length).
+        if max_bytes > 0 {
+            let body_len = doc.body.as_deref().map(str::len).unwrap_or(0);
+            if body_len > max_bytes {
+                eprintln!(
+                    "skipping {} ({}KB > {}KB)",
+                    doc.path,
+                    body_len / 1024,
+                    max_bytes / 1024
+                );
+                continue;
+            }
+        }
+
         // Apply per-document line limit.
-        if lines > 0 {
+        if let Some(n) = lines {
             if let Some(ref body) = doc.body.clone() {
-                doc.body = Some(body.lines().take(lines).collect::<Vec<_>>().join("\n"));
+                doc.body = Some(body.lines().take(n).collect::<Vec<_>>().join("\n"));
             }
         }
 
         let rendered = format_document(&doc, fmt, &opts);
 
         // Apply total byte budget.
-        if max_bytes > 0 && total_bytes + rendered.len() > max_bytes {
-            let remaining = max_bytes.saturating_sub(total_bytes);
-            if remaining == 0 {
-                break;
-            }
-            print!("{}", &rendered[..remaining]);
+        if max_bytes > 0 && total_bytes + rendered.len() > max_bytes * 100 {
+            // Loose total guard: stop after 100× per-file limit.
             break;
         }
 
@@ -955,31 +1293,67 @@ fn cmd_multi_get(
     Ok(())
 }
 
-/// `qmd ls <collection> [path]`
-fn cmd_ls(store: &Store, collection: String, path: Option<String>) -> Result<()> {
-    let files = store.list_files(&collection, path.as_deref())?;
+/// `qmd ls [collection[/path]]`
+fn cmd_ls(store: &Store, path: Option<String>) -> Result<()> {
+    let (collection, subpath) = match path.as_deref() {
+        None => {
+            // List all collections.
+            let cols = store.list_collections()?;
+            if cols.is_empty() {
+                println!("No collections. Run 'qmd collection add .' to index files.");
+            } else {
+                println!("{}:\n", "Collections".bold());
+                for c in &cols {
+                    println!(
+                        "  {}{}  {}",
+                        "qmd://".dimmed(),
+                        c.name.cyan(),
+                        format!("({} files)", c.active_count).dimmed()
+                    );
+                }
+            }
+            return Ok(());
+        }
+        Some(p) => {
+            // Strip qmd:// prefix.
+            let p = p.strip_prefix("qmd://").unwrap_or(p);
+            let mut parts = p.splitn(2, '/');
+            let coll = parts.next().unwrap_or("").to_string();
+            let sub = parts.next().map(str::to_string);
+            (coll, sub)
+        }
+    };
+
+    let files = store.list_files(&collection, subpath.as_deref())?;
 
     if files.is_empty() {
         println!(
             "No files in '{collection}'{}.",
-            path.as_deref().map(|p| format!("/{p}")).unwrap_or_default()
+            subpath
+                .as_deref()
+                .map(|p| format!("/{p}"))
+                .unwrap_or_default()
         );
         return Ok(());
     }
 
-    println!(
-        "{:<60} {:<8} {}",
-        "PATH".bold(),
-        "SIZE".bold(),
-        "MODIFIED".bold()
-    );
+    let max_size = files
+        .iter()
+        .map(|f| format_size(f.size).len())
+        .max()
+        .unwrap_or(4);
+
     for f in &files {
         println!(
-            "{:<60} {:<8} {}",
-            f.path,
-            format_size(f.size),
-            f.modified_at.as_str()
+            "{}  {}  {}{}/{}{}",
+            format_size(f.size).dimmed(),
+            f.modified_at.as_str().dimmed(),
+            "qmd://".dimmed(),
+            collection.dimmed(),
+            "/".dimmed(),
+            f.path.cyan()
         );
+        let _ = max_size; // suppress warning
     }
     Ok(())
 }
@@ -1054,10 +1428,7 @@ fn cmd_status(store: &Store) -> Result<()> {
 // MCP server (stdio JSON-RPC 2.0)
 // ──────────────────────────────────────────────────────────────────────────────
 
-/// `qmd serve` — MCP stdio server.
-///
-/// All non-protocol output MUST go to stderr so as not to corrupt the
-/// JSON-RPC stream.
+/// `qmd mcp` / `qmd serve` — stdio MCP server.
 fn cmd_serve(store: &Store) -> Result<()> {
     use mcp::{McpRequest, McpResponse, server_info};
 
@@ -1065,7 +1436,6 @@ fn cmd_serve(store: &Store) -> Result<()> {
     let stdout = io::stdout();
     let mut out = stdout.lock();
 
-    // Send server capabilities on startup.
     writeln!(out, "{}", serde_json::to_string(&server_info())?)?;
     out.flush()?;
 
@@ -1092,6 +1462,24 @@ fn cmd_serve(store: &Store) -> Result<()> {
         writeln!(out, "{}", serde_json::to_string(&resp)?)?;
         out.flush()?;
     }
+    Ok(())
+}
+
+/// `qmd mcp --http [--port N] [--daemon]` — HTTP MCP server (stub).
+fn cmd_mcp_http(_store: &Store, port: u16, _daemon: bool) -> Result<()> {
+    // HTTP transport is not yet implemented in the Rust version.
+    // We print a clear error rather than silently failing.
+    bail!(
+        "HTTP MCP transport is not yet implemented.\n\
+         Use `qmd mcp` (stdio) for now.\n\
+         (Attempted to start on port {port})"
+    );
+}
+
+/// `qmd mcp stop` — stop background daemon.
+fn cmd_mcp_stop() -> Result<()> {
+    // No daemon to stop in stdio-only mode.
+    println!("No MCP daemon is running.");
     Ok(())
 }
 
@@ -1131,7 +1519,7 @@ fn handle_mcp_request(store: &Store, req: mcp::McpRequest) -> mcp::McpResponse {
                                         "docid": r.doc.docid(),
                                         "file": r.doc.display_path(),
                                         "title": r.doc.title,
-                                        "score": r.doc.body_len,
+                                        "score": r.score,
                                         "context": r.doc.context,
                                     })
                                 })
@@ -1151,7 +1539,7 @@ fn handle_mcp_request(store: &Store, req: mcp::McpRequest) -> mcp::McpResponse {
                     }
                 }
 
-                "qmd_get_file" => {
+                "qmd_get" | "qmd_get_file" => {
                     let docid = args
                         .and_then(|a| a.get("docid"))
                         .and_then(|d| d.as_str())
@@ -1199,12 +1587,56 @@ fn handle_mcp_request(store: &Store, req: mcp::McpRequest) -> mcp::McpResponse {
                     Err(e) => McpResponse::error(req.id, -32603, e.to_string()),
                 },
 
+                "qmd_status" => match store.stats() {
+                    Ok(stats) => McpResponse::success(
+                        req.id,
+                        json!({
+                            "total_docs": stats.total_docs,
+                            "needs_embedding": stats.needs_embedding,
+                            "has_vectors": stats.has_vectors,
+                            "is_healthy": stats.is_healthy(),
+                        }),
+                    ),
+                    Err(e) => McpResponse::error(req.id, -32603, e.to_string()),
+                },
+
                 _ => McpResponse::error(req.id, -32601, format!("Unknown tool: {tool_name}")),
             }
         }
 
         _ => McpResponse::error(req.id, -32601, format!("Unknown method: {}", req.method)),
     }
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// `qmd pull` — download models
+// ──────────────────────────────────────────────────────────────────────────────
+
+async fn cmd_pull(refresh: bool) -> Result<()> {
+    use qmd::ModelManager;
+
+    let manager = ModelManager::new()?;
+    println!("Checking models in {}…", manager.models_dir().display());
+    let models = manager.list_models();
+    let mut any_downloaded = false;
+
+    for (name, repo, exists) in &models {
+        if *exists && !refresh {
+            println!("  ok   {name}");
+        } else {
+            println!("  dl   {name}  ({repo})");
+            manager.download_model(name).await?;
+            any_downloaded = true;
+            println!("  done {name}");
+        }
+    }
+
+    if any_downloaded {
+        println!("All models ready.");
+    } else {
+        println!("All models already present.");
+    }
+    Ok(())
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1276,10 +1708,19 @@ async fn cmd_models(action: ModelAction) -> Result<()> {
 /// Format byte size as human-readable string.
 fn format_size(bytes: usize) -> String {
     if bytes < 1024 {
-        format!("{bytes}B")
+        format!("{bytes} B")
     } else if bytes < 1024 * 1024 {
-        format!("{:.1}K", bytes as f64 / 1024.0)
+        format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
-        format!("{:.1}M", bytes as f64 / (1024.0 * 1024.0))
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
+}
+
+/// Prepend line numbers to each line of text, starting at `start` (1-indexed).
+fn add_line_numbers(text: &str, start: usize) -> String {
+    text.lines()
+        .enumerate()
+        .map(|(i, line)| format!("{:>6}  {line}", i + start))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

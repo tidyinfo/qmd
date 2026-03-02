@@ -93,6 +93,14 @@ $QMD --index "$INDEX" search "ownership" 2>&1 | grep -qi "rust" \
 $QMD --index "$INDEX" search "cargo build" 2>&1 | grep -qi "rust" \
     && ok "search: cargo build -> rust.md" || fail "search: cargo build"
 
+# 6b. search with -n and --json output
+$QMD --index "$INDEX" search "rust" -n 1 --json 2>&1 | grep -q '"file"' \
+    && ok "search -n --json" || fail "search -n --json"
+
+# 6c. search with -c (collection filter)
+$QMD --index "$INDEX" search "rust" -c testcol 2>&1 | grep -qi "rust" \
+    && ok "search -c collection filter" || fail "search -c collection filter"
+
 # 7. get by title fragment
 $QMD --index "$INDEX" get "rust" 2>&1 | grep -qi "ownership" \
     && ok "get: rust -> body contains 'ownership'" || fail "get: rust"
@@ -101,16 +109,20 @@ $QMD --index "$INDEX" get "rust" 2>&1 | grep -qi "ownership" \
 $QMD --index "$INDEX" get "meeting" 2>&1 | grep -qi "BM25" \
     && ok "get: meeting -> body contains 'BM25'" || fail "get: meeting"
 
-# 9. get with --lines
-$QMD --index "$INDEX" get "rust" --from 1 --lines 3 2>&1 | grep -qi "Rust" \
-    && ok "get --from --lines" || fail "get --from --lines"
+# 9. get with -l (max lines, was --lines)
+$QMD --index "$INDEX" get "rust" --from 1 -l 3 2>&1 | grep -qi "Rust" \
+    && ok "get --from -l" || fail "get --from -l"
 
 # 10. ls
-$QMD --index "$INDEX" ls testcol 2>&1 | grep -q "PATH" \
+$QMD --index "$INDEX" ls testcol 2>&1 | grep -q "rust.md" \
     && ok "ls collection" || fail "ls collection"
 
-$QMD --index "$INDEX" ls testcol 2>&1 | grep -q "rust.md" \
-    && ok "ls lists rust.md" || fail "ls lists rust.md"
+$QMD --index "$INDEX" ls testcol 2>&1 | grep -q "qmd://" \
+    && ok "ls outputs qmd:// URIs" || fail "ls outputs qmd:// URIs"
+
+# 10b. ls with no args (list all collections)
+$QMD --index "$INDEX" ls 2>&1 | grep -q "testcol" \
+    && ok "ls (no args) lists all collections" || fail "ls (no args)"
 
 # 11. multi-get (glob)
 $QMD --index "$INDEX" multi-get "**/*.md" 2>&1 | grep -qi "Rust" \
@@ -124,32 +136,51 @@ $QMD --index "$INDEX" index 2>&1 | grep -q "Total:" \
 $QMD --index "$INDEX" update 2>&1 | grep -q "Total:" \
     && ok "update (re-index all)" || fail "update (re-index all)"
 
-# 14. collection rename
+# 14. collection rename (and mv alias)
 $QMD --index "$INDEX" collection rename testcol testcol2 > /dev/null 2>&1 \
     && ok "collection rename" || fail "collection rename"
 
 $QMD --index "$INDEX" collections 2>&1 | grep -q "testcol2" \
     && ok "renamed collection visible" || fail "renamed collection visible"
 
-# 15. context add / list / remove (on renamed collection)
-$QMD --index "$INDEX" context add testcol2 docs "Technical documentation" > /dev/null 2>&1 \
+# collection mv (alias for rename)
+$QMD --index "$INDEX" collection mv testcol2 testcol 2>&1 > /dev/null 2>&1 \
+    && ok "collection mv (alias)" || fail "collection mv (alias)"
+
+$QMD --index "$INDEX" collections 2>&1 | grep -q "testcol" \
+    && ok "mv'd collection visible as testcol" || fail "mv'd collection visible"
+
+# 15. context add / list / remove
+# New interface: context add [path] "description" (path optional, defaults to cwd)
+# context list shows ALL entries across all collections (no collection arg)
+$QMD --index "$INDEX" context add testcol "Technical documentation" > /dev/null 2>&1 \
     && ok "context add" || fail "context add"
 
-$QMD --index "$INDEX" context list testcol2 2>&1 | grep -q "Technical documentation" \
+$QMD --index "$INDEX" context list 2>&1 | grep -q "Technical documentation" \
     && ok "context list" || fail "context list"
 
-$QMD --index "$INDEX" context remove testcol2 docs > /dev/null 2>&1 \
+$QMD --index "$INDEX" context remove testcol > /dev/null 2>&1 \
     && ok "context remove" || fail "context remove"
+
+# context rm alias
+$QMD --index "$INDEX" context add testcol "Docs context" > /dev/null 2>&1
+$QMD --index "$INDEX" context rm testcol > /dev/null 2>&1 \
+    && ok "context rm (alias)" || fail "context rm (alias)"
+
+# collection rm alias
+$QMD --index "$INDEX" collection add "$TEST_DIR/notes" --name notes2 --mask "**/*.md" > /dev/null 2>&1
+$QMD --index "$INDEX" collection rm notes2 > /dev/null 2>&1 \
+    && ok "collection rm (alias)" || fail "collection rm (alias)"
 
 # 16. cleanup
 $QMD --index "$INDEX" cleanup 2>&1 | grep -qi "Cleanup:" \
     && ok "cleanup" || fail "cleanup"
 
-# 17. remove collection
-$QMD --index "$INDEX" remove testcol2 --yes > /dev/null 2>&1 \
+# 17. remove collection (now called testcol after mv alias renamed it back)
+$QMD --index "$INDEX" remove testcol --yes > /dev/null 2>&1 \
     && ok "remove collection" || fail "remove collection"
 
-$QMD --index "$INDEX" collections 2>&1 | grep -vq "testcol2" \
+$QMD --index "$INDEX" collections 2>&1 | grep -vq "testcol\b" \
     && ok "collection gone after remove" || fail "collection gone after remove"
 
 echo ""

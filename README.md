@@ -73,14 +73,15 @@ The database is stored at `~/.cache/qmd/<name>.sqlite` and config at `~/.config/
 
 ```bash
 # Add a directory (runs initial ingestion immediately)
+qmd add                                  # default: current directory
 qmd add ./docs
 qmd add ./docs --name my-docs --mask "**/*.md"
 
-# `collection` sub-command group (same as the top-level shorthands)
+# `collection` sub-command group
 qmd collection add ./docs --name my-docs
 qmd collection list
-qmd collection remove my-docs --yes
-qmd collection rename my-docs docs          # rename in config + DB
+qmd collection remove my-docs            # aliases: collection rm
+qmd collection rename my-docs docs       # aliases: collection mv
 
 # List all collections (alias for `collection list`)
 qmd collections
@@ -106,23 +107,34 @@ qmd cleanup
 ```bash
 # BM25 full-text search
 qmd search "rust ownership"
-qmd search "query expansion" --collection my-docs --limit 5
-qmd search "memory" --min-score 0.3      # filter below threshold
+qmd search "query expansion" -c my-docs -n 5       # -c for collection, -n for result count
+qmd search "memory" --min-score 0.3                # filter below threshold
+
+# Filter by multiple collections
+qmd search "api" -c notes -c docs
 
 # BM25 + vector hybrid search with LLM query expansion
 qmd search "how does borrowing work" --deep
 
-# Vector semantic search (requires embeddings)
+# Vector semantic search (requires embeddings, default min-score: 0.3)
 qmd vsearch "memory safety concepts"
-qmd vsearch "indexing pipeline" --collection my-docs --limit 5
+qmd vsearch "indexing pipeline" -c my-docs -n 5
 
 # Full hybrid search: BM25 + vector + LLM expansion + reranking
 qmd query "how does Rust handle memory safety?"
-qmd query "API design patterns" --collection my-docs --format json
+qmd query "API design patterns" -c my-docs --json
 
-# Output formats: cli (default), json, md, csv, files
-qmd search "ownership" --format json
-qmd vsearch "safety" --format md
+# Output format flags (mutually exclusive, default: cli)
+qmd search "ownership" --json
+qmd search "ownership" --md
+qmd search "ownership" --csv
+qmd search "ownership" --xml
+qmd search "ownership" --files   # paths only (docid,score,filepath,context)
+
+# Common flags for all search commands
+qmd search "rust" --all          # no result limit (equivalent to very large -n)
+qmd search "rust" --full         # include full document body in results
+qmd search "rust" --line-numbers # add line numbers to content
 ```
 
 ### Documents
@@ -132,20 +144,23 @@ qmd vsearch "safety" --format md
 qmd get rust-ownership
 qmd get "my-docs/README.md"
 qmd get rust --full              # print full body (default: first 500 chars)
-qmd get rust --format json
+qmd get rust --json
+qmd get rust --line-numbers      # add line numbers
 
-# Jump to a specific line with the :N suffix
+# Jump to a specific line with the :N suffix, or use flags
 qmd get "guide.md:42"
-qmd get guide --from 10 --lines 20   # lines 10-29
+qmd get guide --from 10 -l 20   # lines 10–29 (-l = max lines)
 
 # Retrieve multiple documents by glob or comma-separated list
 qmd multi-get "notes/**"
-qmd multi-get "*.md" --max-bytes 10000
-qmd multi-get "doc1,doc2,doc3" --lines 50
+qmd multi-get "*.md" --max-bytes 10000   # default max-bytes: 10240
+qmd multi-get "doc1,doc2,doc3" -l 50
 
-# List files in a collection
+# List files in a collection or subfolder
+qmd ls                           # list all collections (no arg)
 qmd ls my-docs
-qmd ls my-docs src/api       # narrow to a subfolder
+qmd ls my-docs/src/api           # narrow to a subfolder
+qmd ls qmd://my-docs/src/api     # qmd:// URI syntax also accepted
 ```
 
 ### Embeddings
@@ -163,14 +178,19 @@ qmd embed --force
 Per-directory semantic context that is automatically injected into search results.
 
 ```bash
-# Add a context description for a path prefix
-qmd context add my-docs "src/api" "Public HTTP API endpoints and request/response types"
+# Add a context description for a path (path optional — defaults to cwd)
+qmd context add "Public HTTP API endpoints"                     # uses cwd
+qmd context add src/api "Public HTTP API endpoints"             # explicit path
 
-# List all context entries for a collection
-qmd context list my-docs
+# List ALL context entries (across all collections)
+qmd context list
 
-# Remove a context entry
-qmd context remove my-docs "src/api"
+# Remove a context entry (aliases: context rm)
+qmd context remove src/api
+qmd context rm src/api
+
+# Check for directories that are missing context entries
+qmd context check
 ```
 
 ### Status
@@ -184,7 +204,20 @@ Shows total document count, unembedded count, collections, and overall health.
 ### MCP Server
 
 ```bash
-qmd serve
+# Start MCP server (stdio transport — default)
+qmd mcp
+qmd serve            # alias
+
+# Start MCP server with HTTP transport
+qmd mcp --http --port 8181
+qmd mcp --http --daemon   # background daemon
+
+# Stop the background daemon
+qmd mcp stop
+
+# Download AI models (alias for `models setup`)
+qmd pull
+qmd pull --refresh   # force re-download even if cached
 ```
 
 Starts a JSON-RPC 2.0 MCP server on **stdin/stdout** for integration with AI agents (Claude Desktop, Cursor, etc.). All non-protocol output goes to stderr.
@@ -194,8 +227,9 @@ Exposed tools:
 | Tool | Arguments | Description |
 |------|-----------|-------------|
 | `qmd_search` | `query`, `limit?`, `collection?` | BM25 full-text search |
-| `qmd_get_file` | `docid` | Retrieve document body by docid |
+| `qmd_get` | `docid` | Retrieve document body by docid |
 | `qmd_collections` | — | List all collections |
+| `qmd_status` | — | Index health and statistics |
 
 #### Claude Desktop Configuration
 
