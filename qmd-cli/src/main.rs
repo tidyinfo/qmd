@@ -944,12 +944,36 @@ fn cmd_search(
         bail!("{reason}");
     }
 
-    let collection = collections.first().map(String::as_str);
-
-    let results = if deep {
-        run_deep_search(store, &query, collection, limit)?
+    let results = if collections.len() > 1 {
+        // Multi-collection: search each collection and merge by score.
+        let mut all: Vec<qmd::SearchResult> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for coll in &collections {
+            let r = if deep {
+                run_deep_search(store, &query, Some(coll.as_str()), limit)?
+            } else {
+                store.search_fts(&query, limit, Some(coll.as_str()))?
+            };
+            for item in r {
+                if seen.insert(item.doc.hash.clone()) {
+                    all.push(item);
+                }
+            }
+        }
+        all.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        all.truncate(limit);
+        all
     } else {
-        store.search_fts(&query, limit, collection)?
+        let collection = collections.first().map(String::as_str);
+        if deep {
+            run_deep_search(store, &query, collection, limit)?
+        } else {
+            store.search_fts(&query, limit, collection)?
+        }
     };
 
     print_results(results, format, &query, min_score, full, line_numbers)
@@ -973,9 +997,30 @@ fn cmd_vsearch(
     let mut engine = qmd::embed::EmbeddingEngine::load_default()
         .with_context(|| "embedding model not found — run `qmd pull` to download it")?;
 
-    let collection = collections.first().map(String::as_str);
     let emb = engine.embed_query(&query)?;
-    let results = store.search_vec(&emb, limit, collection)?;
+
+    let results = if collections.len() > 1 {
+        let mut all: Vec<qmd::SearchResult> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for coll in &collections {
+            let r = store.search_vec(&emb, limit, Some(coll.as_str()))?;
+            for item in r {
+                if seen.insert(item.doc.hash.clone()) {
+                    all.push(item);
+                }
+            }
+        }
+        all.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        all.truncate(limit);
+        all
+    } else {
+        let collection = collections.first().map(String::as_str);
+        store.search_vec(&emb, limit, collection)?
+    };
 
     print_results(results, format, &query, min_score, full, line_numbers)
 }
@@ -991,8 +1036,28 @@ fn cmd_query(
     full: bool,
     line_numbers: bool,
 ) -> Result<()> {
-    let collection = collections.first().map(String::as_str);
-    let results = run_deep_search(store, &query, collection, limit)?;
+    let results = if collections.len() > 1 {
+        let mut all: Vec<qmd::SearchResult> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for coll in &collections {
+            let r = run_deep_search(store, &query, Some(coll.as_str()), limit)?;
+            for item in r {
+                if seen.insert(item.doc.hash.clone()) {
+                    all.push(item);
+                }
+            }
+        }
+        all.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        all.truncate(limit);
+        all
+    } else {
+        let collection = collections.first().map(String::as_str);
+        run_deep_search(store, &query, collection, limit)?
+    };
     print_results(results, format, &query, min_score, full, line_numbers)
 }
 
@@ -1062,12 +1127,17 @@ fn print_results(
         results.retain(|r| r.score >= threshold);
     }
 
+    let fmt = Format::parse(format).unwrap_or(Format::Cli);
     if results.is_empty() {
-        println!("No results.");
+        // Emit a format-appropriate empty result so machine consumers (e.g. JSON parsers) don't break.
+        match fmt {
+            Format::Json => println!("[]"),
+            Format::Csv => {} // empty CSV: no rows
+            _ => println!("No results."),
+        }
         return Ok(());
     }
 
-    let fmt = Format::parse(format).unwrap_or(Format::Cli);
     let mut opts = FormatOptions::default();
     opts.query = query.to_string();
     print!("{}", format_results(&results, fmt, &opts));
