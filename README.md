@@ -52,14 +52,14 @@ This downloads all preset models to `~/.cache/qmd/models/`:
 
 | File | Purpose | Source |
 |------|---------|--------|
-| `all-MiniLM-L6-v2.Q8_0.gguf` | Embeddings | `leliuga/all-MiniLM-L6-v2-GGUF` |
-| `bge-reranker-v2-m3-Q4_K_M.gguf` | Reranking | `gpustack/bge-reranker-v2-m3-GGUF` |
-| `Llama-3.2-1B-Instruct-Q8_0.gguf` | Query expansion | `bartowski/Llama-3.2-1B-Instruct-GGUF` |
+| `embeddinggemma-300M-Q8_0.gguf` | Embeddings | `ggml-org/embeddinggemma-300M-GGUF` |
+| `qwen3-reranker-0.6b-q8_0.gguf` | Reranking | `ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF` |
+| `qmd-query-expansion-1.7B-q4_k_m.gguf` | Query expansion | `tobil/qmd-query-expansion-1.7B-gguf` |
 
 You can also pull a single model by filename:
 
 ```bash
-qmd models pull all-MiniLM-L6-v2.Q8_0.gguf
+qmd models pull embeddinggemma-300M-Q8_0.gguf
 qmd models list    # show status of all known models
 qmd models clean   # remove all downloaded models
 ```

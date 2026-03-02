@@ -27,14 +27,14 @@ pub const EMBED: ModelSpec = ModelSpec {
 
 /// Default rerank model.
 pub const RERANK: ModelSpec = ModelSpec {
-    filename: "qwen3-reranker-0.6b-q8_0.gguf",
-    uri: "hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf",
+    filename: "bge-reranker-v2-m3-Q4_K_M.gguf",
+    uri: "hf:gpustack/bge-reranker-v2-m3-GGUF/bge-reranker-v2-m3-Q4_K_M.gguf",
 };
 
 /// Default generation model.
 pub const GENERATE: ModelSpec = ModelSpec {
-    filename: "qmd-query-expansion-1.7B-q4_k_m.gguf",
-    uri: "hf:tobil/qmd-query-expansion-1.7B-gguf/qmd-query-expansion-1.7B-q4_k_m.gguf",
+    filename: "Llama-3.2-1B-Instruct-Q8_0.gguf",
+    uri: "hf:bartowski/Llama-3.2-1B-Instruct-GGUF/Llama-3.2-1B-Instruct-Q8_0.gguf",
 };
 
 /// Local path of a cached model. Errors if not found.

@@ -7,8 +7,8 @@ use tokio::io::AsyncWriteExt;
 
 const MODEL_LIST: &[(&str, &str)] = &[
     (
-        "all-MiniLM-L6-v2.Q8_0.gguf",
-        "leliuga/all-MiniLM-L6-v2-GGUF",
+        "embeddinggemma-300M-Q8_0.gguf",
+        "ggml-org/embeddinggemma-300M-GGUF",
     ),
     (
         "bge-reranker-v2-m3-Q4_K_M.gguf",
@@ -204,7 +204,7 @@ mod tests {
         let manager = ModelManager::new().unwrap();
         let models = manager.list_models();
         assert!(!models.is_empty());
-        assert_eq!(models[0].0, "all-MiniLM-L6-v2.Q8_0.gguf");
+        assert_eq!(models[0].0, "embeddinggemma-300M-Q8_0.gguf");
     }
 
     #[test]
