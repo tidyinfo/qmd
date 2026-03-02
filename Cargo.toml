@@ -20,7 +20,7 @@ humantime = "2.1"
 indicatif = "0.18.3"
 llama-cpp-2 = "0.1"
 regex = "1.11"
-reqwest = { version = "0.13.1", features = ["blocking", "stream"] }
+reqwest = { version = "0.13.1", features = ["blocking", "stream", "json"] }
 rusqlite = { version = "0.38.0", features = ["bundled"] }
 sqlite-vec = "0.1.7-alpha.10"
 serde = { version = "1.0", features = ["derive"] }

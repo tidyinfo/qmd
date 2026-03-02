@@ -52,5 +52,6 @@ pub use document::{Document, SearchResult, SearchSource};
 pub use error::{Error, Result};
 pub use formatter::Format;
 pub use models::ModelManager;
+pub use models::{InferenceEngine, LlmDriver, RemoteDriver};
 pub use search::{Query, QueryType};
 pub use store::Store;
