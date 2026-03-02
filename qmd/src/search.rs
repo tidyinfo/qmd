@@ -406,15 +406,19 @@ pub fn validate_lex_query(query: &str) -> Option<&'static str> {
     if trimmed.is_empty() {
         return Some("query is empty");
     }
-    if trimmed.len() < 2 {
-        return Some("query too short (minimum 2 characters)");
-    }
-    // All-punctuation queries won't match anything useful.
-    if trimmed
+    // Count meaningful (non-punctuation, non-whitespace) characters.
+    let meaningful_chars: Vec<char> = trimmed
         .chars()
-        .all(|c| c.is_ascii_punctuation() || c.is_whitespace())
-    {
+        .filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace())
+        .collect();
+    if meaningful_chars.is_empty() {
         return Some("query contains only punctuation");
+    }
+    // For ASCII-only queries, require at least 2 characters.
+    // CJK and other non-ASCII characters carry full semantic meaning even alone.
+    let has_non_ascii = meaningful_chars.iter().any(|c| !c.is_ascii());
+    if !has_non_ascii && meaningful_chars.len() < 2 {
+        return Some("query too short (minimum 2 characters for ASCII queries)");
     }
     None
 }
@@ -429,8 +433,17 @@ pub fn validate_vec_query(query: &str) -> Option<&'static str> {
     if trimmed.is_empty() {
         return Some("query is empty");
     }
-    if trimmed.len() < 3 {
-        return Some("query too short for semantic search (minimum 3 characters)");
+    // For ASCII-only queries, require at least 2 characters for meaningful embedding.
+    // CJK and other non-ASCII characters are semantically rich even as single chars.
+    let meaningful_chars: Vec<char> = trimmed
+        .chars()
+        .filter(|c| !c.is_ascii_punctuation() && !c.is_whitespace())
+        .collect();
+    let has_non_ascii = meaningful_chars.iter().any(|c| !c.is_ascii());
+    if !has_non_ascii && meaningful_chars.len() < 2 {
+        return Some(
+            "query too short for semantic search (minimum 2 characters for ASCII queries)",
+        );
     }
     if trimmed.split_whitespace().count() > 200 {
         return Some("query too long (maximum 200 words)");
