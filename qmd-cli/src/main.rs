@@ -1034,13 +1034,16 @@ fn cmd_vsearch(
         eprintln!(
             "note: query not suitable for semantic search; falling back to keyword/hybrid search"
         );
+        // Do NOT forward vsearch's min_score (default 0.3) to cmd_search, because
+        // keyword/hybrid results use a different scoring scale and would be filtered
+        // out incorrectly (e.g. score 0.14 < 0.3 → empty results).
         return cmd_search(
             store,
             query,
             collections,
             limit,
             format,
-            min_score,
+            None, // let cmd_search use its own defaults
             false,
             full,
             line_numbers,
