@@ -4,3 +4,10 @@
 *.swo
 *~
 .DS_Store
+
+# Compiled binaries
+qmd/qmd
+*.gguf
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
